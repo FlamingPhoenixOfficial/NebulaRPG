@@ -175,6 +175,24 @@ public final class SupabaseAuth {
         return send(req);
     }
 
+    /** Reads the signed-in player's credits from their own profile row. */
+    public long fetchCredits(Session session) throws AuthException {
+        if (session == null || session.accessToken == null) return 0;
+        HttpRequest req = HttpRequest.newBuilder(URI.create(SUPABASE_URL + "/rest/v1/profiles?id=eq."
+                        + session.userId + "&select=credits"))
+                .timeout(Duration.ofSeconds(15))
+                .header("apikey", PUBLISHABLE_KEY)
+                .header("Authorization", "Bearer " + session.accessToken)
+                .header("Accept", "application/json")
+                .header("User-Agent", "NebulaRPGLauncher")
+                .GET()
+                .build();
+        HttpResponse<String> res = send(req);
+        if (res.statusCode() != 200) return 0;
+        Long credits = jsonLong(res.body(), "credits");
+        return credits == null ? 0 : credits;
+    }
+
     /** Best-effort revoke. Local sign out always happens even if the network call fails. */
     public void signOut(Session session) {
         if (session == null) return;
