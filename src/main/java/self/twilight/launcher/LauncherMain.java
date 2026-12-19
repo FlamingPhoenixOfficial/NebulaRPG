@@ -6,6 +6,8 @@ import java.awt.*;
 import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -21,6 +23,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -686,6 +690,17 @@ public class LauncherMain {
     }
 
     private void showAuthDialog(JDialog dialog) {
+        // Closing the window with X must dispose it, so a pending Discord sign in is cancelled.
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        final AtomicReference<DiscordOAuth.Pending> discordFlow = new AtomicReference<>();
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                DiscordOAuth.Pending flow = discordFlow.get();
+                if (flow != null) flow.cancel();
+            }
+        });
+
         JPanel content = new JPanel();
         content.setBackground(CARD);
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
@@ -714,6 +729,18 @@ public class LauncherMain {
         message.setFont(uiFont(Font.PLAIN, 12));
         message.setForeground(new Color(0xf5b84a));
         message.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        RoundedButton discord = new RoundedButton("Sign in with Discord", new Color(0x5865f2), Color.WHITE, new Color(0x4752c4));
+        discord.setAlignmentX(Component.LEFT_ALIGNMENT);
+        discord.setMaximumSize(new Dimension(340, 38));
+        discord.setPreferredSize(new Dimension(340, 38));
+        discord.setBorder(new EmptyBorder(8, 16, 8, 16));
+        discord.setToolTipText("Open Discord in your browser and sign in");
+
+        JLabel orLabel = new JLabel("or use your email");
+        orLabel.setFont(uiFont(Font.PLAIN, 11));
+        orLabel.setForeground(MUTED);
+        orLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         RoundedButton submit = new RoundedButton("Sign in", GREEN, Color.WHITE, GREEN_HOVER);
         RoundedButton toggle = new RoundedButton("Need an account? Create one", BTN, TEXT, BTN_HOVER);
@@ -751,6 +778,9 @@ public class LauncherMain {
             forgot.setVisible(!create && !forgotMode);
             resend.setVisible(!create && !forgotMode && resendWanted[0]);
             forgotNote.setVisible(forgotMode);
+            discord.setVisible(!forgotMode);
+            discord.setText(create ? "Sign up with Discord" : "Sign in with Discord");
+            orLabel.setVisible(!forgotMode);
             message.setForeground(new Color(0xf5b84a));
             message.setText(" ");
             dialog.pack();
@@ -759,6 +789,71 @@ public class LauncherMain {
         toggle.addActionListener(e -> {
             mode[0] = mode[0] == 0 ? 1 : 0;
             applyMode.run();
+        });
+
+        Consumer<String> showError = text -> SwingUtilities.invokeLater(() -> {
+            submit.setEnabled(true);
+            toggle.setEnabled(true);
+            discord.setEnabled(true);
+            emailField.setEnabled(true);
+            passwordField.setEnabled(true);
+            confirmField.setEnabled(true);
+            forgot.setEnabled(true);
+            resend.setEnabled(true);
+            message.setForeground(new Color(0xf5b84a));
+            message.setText("<html>" + escapeHtml(text) + "</html>");
+        });
+
+        discord.addActionListener(e -> {
+            if (discordFlow.get() != null) return;
+            message.setForeground(MUTED);
+            message.setText("Opening Discord in your browser...");
+            submit.setEnabled(false);
+            toggle.setEnabled(false);
+            discord.setEnabled(false);
+            emailField.setEnabled(false);
+            passwordField.setEnabled(false);
+            confirmField.setEnabled(false);
+            forgot.setEnabled(false);
+            resend.setEnabled(false);
+
+            Thread t = new Thread(() -> {
+                DiscordOAuth.Pending flow = null;
+                try {
+                    String verifier = DiscordOAuth.newVerifier();
+                    String challenge = DiscordOAuth.challenge(verifier);
+                    flow = DiscordOAuth.start();
+                    discordFlow.set(flow);
+                    DiscordOAuth.openBrowser(SupabaseAuth.discordAuthorizeUrl(DiscordOAuth.REDIRECT_URI, challenge));
+                    SwingUtilities.invokeLater(() -> {
+                        message.setForeground(MUTED);
+                        message.setText("<html>Finish signing in with Discord in your browser.<br>This window updates by itself.</html>");
+                    });
+                    String code = DiscordOAuth.waitForCode(flow);
+                    flow.close();
+                    SupabaseAuth.Session signedIn = auth.signInWithPkce(code, verifier);
+                    auth.storeRefreshToken(signedIn.refreshToken);
+                    SwingUtilities.invokeLater(() -> {
+                        session = signedIn;
+                        dialog.dispose();
+                        setStatus("Signed in as " + signedIn.email);
+                        refresh();
+                    });
+                } catch (DiscordOAuth.CancelledException ex) {
+                    // The dialog was closed. Nothing to show.
+                } catch (SupabaseAuth.AuthException ex) {
+                    showError.accept(ex.getMessage() == null ? "Discord sign in failed. Please try again." : ex.getMessage());
+                } catch (DiscordOAuth.FlowException ex) {
+                    showError.accept(ex.getMessage());
+                } catch (Exception ex) {
+                    showError.accept("Something went wrong. Please try again.");
+                } finally {
+                    if (flow != null) flow.close();
+                    discordFlow.compareAndSet(flow, null);
+                }
+            }, "discord-sign-in");
+            t.setDaemon(true);
+            t.start();
         });
 
         forgot.addActionListener(e -> {
@@ -832,6 +927,7 @@ public class LauncherMain {
             message.setText(forgotMode ? "Sending reset email..." : create ? "Creating account..." : "Signing in...");
             submit.setEnabled(false);
             toggle.setEnabled(false);
+            discord.setEnabled(false);
             emailField.setEnabled(false);
             passwordField.setEnabled(false);
             confirmField.setEnabled(false);
@@ -845,6 +941,7 @@ public class LauncherMain {
                             message.setText("<html>If an account exists for that email, a reset<br>link is on its way. Check your inbox.</html>");
                             submit.setEnabled(true);
                             toggle.setEnabled(true);
+                            discord.setEnabled(true);
                             emailField.setEnabled(true);
                             passwordField.setEnabled(true);
                             confirmField.setEnabled(true);
@@ -868,6 +965,7 @@ public class LauncherMain {
                             confirmField.setText("");
                             submit.setEnabled(true);
                             toggle.setEnabled(true);
+                            discord.setEnabled(true);
                             emailField.setEnabled(true);
                             passwordField.setEnabled(true);
                             confirmField.setEnabled(true);
@@ -896,6 +994,7 @@ public class LauncherMain {
                         message.setText("<html>" + escapeHtml(ex.getMessage()) + "</html>");
                         submit.setEnabled(true);
                         toggle.setEnabled(true);
+                        discord.setEnabled(true);
                         emailField.setEnabled(true);
                         passwordField.setEnabled(true);
                         confirmField.setEnabled(true);
@@ -909,6 +1008,7 @@ public class LauncherMain {
                         message.setText("Something went wrong. Please try again.");
                         submit.setEnabled(true);
                         toggle.setEnabled(true);
+                        discord.setEnabled(true);
                         emailField.setEnabled(true);
                         passwordField.setEnabled(true);
                         confirmField.setEnabled(true);
@@ -928,6 +1028,10 @@ public class LauncherMain {
         confirmField.addActionListener(e -> submitAction.run());
 
         content.add(heading);
+        content.add(Box.createVerticalStrut(10));
+        content.add(discord);
+        content.add(Box.createVerticalStrut(8));
+        content.add(orLabel);
         content.add(Box.createVerticalStrut(8));
         content.add(forgotNote);
         content.add(Box.createVerticalStrut(4));

@@ -90,6 +90,32 @@ public final class SupabaseAuth {
         return parseSession(res.body(), email);
     }
 
+    /**
+     * Supabase authorize URL for Discord sign in. Supabase adds the state value, stores the
+     * PKCE challenge and then sends the browser on to Discord.
+     */
+    public static String discordAuthorizeUrl(String redirectTo, String codeChallenge) {
+        return SUPABASE_URL + "/auth/v1/authorize?provider=discord"
+                + "&redirect_to=" + urlEncode(redirectTo)
+                + "&code_challenge=" + urlEncode(codeChallenge)
+                + "&code_challenge_method=s256";
+    }
+
+    /**
+     * Finishes Discord sign in with the one-time code from the browser callback and the PKCE
+     * verifier that never left this computer. Returns a normal session.
+     */
+    public Session signInWithPkce(String authCode, String codeVerifier) throws AuthException {
+        String body = "{\"auth_code\":" + quote(authCode) + ",\"code_verifier\":" + quote(codeVerifier) + "}";
+        HttpResponse<String> res = send(authRequest("/auth/v1/token?grant_type=pkce", PUBLISHABLE_KEY, body));
+        checkError(res, false);
+        return parseSession(res.body(), null);
+    }
+
+    private static String urlEncode(String s) {
+        return java.net.URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+
     public Session refresh(String refreshToken, String fallbackEmail) throws AuthException {
         String body = "{\"refresh_token\":" + quote(refreshToken) + "}";
         HttpResponse<String> res = send(authRequest("/auth/v1/token?grant_type=refresh_token", PUBLISHABLE_KEY, body));
@@ -227,6 +253,10 @@ public final class SupabaseAuth {
         }
         if (code == 429 || lower.contains("rate limit")) {
             throw new AuthException("Too many attempts. Wait a minute and try again.");
+        }
+        if (lower.contains("flow_state_not_found") || lower.contains("flow state")
+                || lower.contains("pkce") || lower.contains("code verifier") || lower.contains("code challenge")) {
+            throw new AuthException("Discord sign in expired. Please try again.");
         }
         if (lower.contains("signups not allowed") || lower.contains("signup is disabled")) {
             throw new AuthException("Sign up is currently disabled.");
