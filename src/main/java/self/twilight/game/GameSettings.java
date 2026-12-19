@@ -66,7 +66,7 @@ public class GameSettings {
     public boolean vsync = true;
 
     private static Path configPath() {
-        return Path.of(System.getProperty("user.home"), ".notminecraft", "game.properties");
+        return Path.of(System.getProperty("user.home"), ".nebulapg", "game.properties");
     }
 
     public void resetKeyDefaults() {
@@ -130,7 +130,7 @@ public class GameSettings {
         try {
             Files.createDirectories(path.getParent());
             try (OutputStream out = Files.newOutputStream(path)) {
-                p.store(out, "NotMineCraft settings");
+                p.store(out, "NebulaRPG settings");
             }
         } catch (IOException e) {
             System.err.println("Could not write settings: " + e.getMessage());

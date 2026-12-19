@@ -133,7 +133,7 @@ public class Main implements GameUi.Host {
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-        window = glfwCreateWindow(width, height, "NotMineCraft " + VERSION, NULL, NULL);
+        window = glfwCreateWindow(width, height, "NebulaRPG " + VERSION, NULL, NULL);
         if (window == NULL) {
             glfwTerminate();
             throw new IllegalStateException("Could not create the game window");

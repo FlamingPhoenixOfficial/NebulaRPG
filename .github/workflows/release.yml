@@ -33,7 +33,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
-            "build/libs/NotMineCraft-$VERSION.jar" \
-            "build/libs/NotMineCraftLauncher-$VERSION.jar" \
-            --title "NotMineCraft $GITHUB_REF_NAME" \
+            "build/libs/NebulaRPG-$VERSION.jar" \
+            "build/libs/NebulaRPGLauncher-$VERSION.jar" \
+            --title "NebulaRPG $GITHUB_REF_NAME" \
             --generate-notes

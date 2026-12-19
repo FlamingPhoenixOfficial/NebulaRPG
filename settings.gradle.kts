@@ -1,1 +1,1 @@
-rootProject.name = "NotMineCraft"
+rootProject.name = "NebulaRPG"

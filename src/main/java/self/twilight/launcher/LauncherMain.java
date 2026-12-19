@@ -25,10 +25,10 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public class LauncherMain {
-    private static final String DEFAULT_REPO = "FlamingPhoenixOfficial/NotMineCraft";
+    private static final String DEFAULT_REPO = "FlamingPhoenixOfficial/NebulaRPG";
     private static final String INSTANCE_VANILLA = "vanilla";
 
-    private static final Path BASE = Path.of(System.getProperty("user.home"), ".notminecraft");
+    private static final Path BASE = Path.of(System.getProperty("user.home"), ".nebulapg");
     private static final Path CONFIG = BASE.resolve("launcher.properties");
     private static final Path VERSIONS = BASE.resolve("versions");
     private static final Path INSTANCES = BASE.resolve("instances");
@@ -92,7 +92,7 @@ public class LauncherMain {
 
         loadInstances();
 
-        frame = new JFrame("NotMineCraft Launcher");
+        frame = new JFrame("NebulaRPG Launcher");
         frame.setUndecorated(true);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setResizable(false);
@@ -131,7 +131,7 @@ public class LauncherMain {
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         left.setOpaque(false);
         JLabel icon = new JLabel(new ImageIcon(drawLogo(20)));
-        JLabel title = new JLabel("NotMineCraft Launcher");
+        JLabel title = new JLabel("NebulaRPG Launcher");
         title.setFont(uiFont(Font.BOLD, 15));
         title.setForeground(TEXT);
         versionPill = new JLabel("v" + version());
@@ -416,8 +416,8 @@ public class LauncherMain {
                     Path dir = VERSIONS.resolve(tag);
                     Files.createDirectories(dir);
                     String version = stripV(tag);
-                    Path jar = dir.resolve("NotMineCraft-" + version + ".jar");
-                    Path tmp = dir.resolve("NotMineCraft-" + version + ".jar.part");
+                    Path jar = dir.resolve("NebulaRPG-" + version + ".jar");
+                    Path tmp = dir.resolve("NebulaRPG-" + version + ".jar.part");
                     download(url, tmp);
                     Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING);
                     SwingUtilities.invokeLater(() -> {
@@ -457,7 +457,7 @@ public class LauncherMain {
             cmd.add(java.toString());
             // Vanilla instances run the game jar alone: no mods, no extra classpath.
             if (INSTANCE_VANILLA.equals(inst.type)) {
-                cmd.add("-Dnotminecraft.vanilla=true");
+                cmd.add("-Dnebulapg.vanilla=true");
             }
             cmd.add("-jar");
             cmd.add(jar.toString());
@@ -706,7 +706,7 @@ public class LauncherMain {
         try {
             Files.createDirectories(inst.dir);
             try (var out = Files.newOutputStream(inst.dir.resolve("instance.properties"))) {
-                p.store(out, "NotMineCraft instance");
+                p.store(out, "NebulaRPG instance");
             }
         } catch (IOException ignored) {
         }
@@ -735,7 +735,7 @@ public class LauncherMain {
         HttpRequest req = HttpRequest.newBuilder(uri)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "NotMineCraftLauncher")
+                .header("User-Agent", "NebulaRPGLauncher")
                 .GET()
                 .build();
         HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
@@ -752,7 +752,7 @@ public class LauncherMain {
         String assets = assetsMatcher.group(1);
 
         String version = stripV(tag);
-        String expected = "NotMineCraft-" + version + ".jar";
+        String expected = "NebulaRPG-" + version + ".jar";
         Matcher assetMatcher = Pattern.compile("\"id\"\\s*:\\s*(\\d+)[^{}]*?\"name\"\\s*:\\s*\"([^\"]+)\"")
                 .matcher(assets);
         while (assetMatcher.find()) {
@@ -774,7 +774,7 @@ public class LauncherMain {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .header("Accept", "application/octet-stream")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "NotMineCraftLauncher")
+                .header("User-Agent", "NebulaRPGLauncher")
                 .GET()
                 .build();
         HttpResponse<InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
@@ -796,7 +796,7 @@ public class LauncherMain {
 
     private Path jarFor(String tag) {
         if (tag == null) return null;
-        Path jar = VERSIONS.resolve(tag).resolve("NotMineCraft-" + stripV(tag) + ".jar");
+        Path jar = VERSIONS.resolve(tag).resolve("NebulaRPG-" + stripV(tag) + ".jar");
         return Files.exists(jar) ? jar : null;
     }
 
@@ -823,7 +823,7 @@ public class LauncherMain {
         try {
             Files.createDirectories(BASE);
             try (var out = Files.newOutputStream(CONFIG)) {
-                props.store(out, "NotMineCraft launcher settings");
+                props.store(out, "NebulaRPG launcher settings");
             }
         } catch (IOException ignored) {
         }
@@ -1109,7 +1109,7 @@ public class LauncherMain {
 
             // Title
             g2.setFont(new Font("Segoe UI", Font.BOLD, 40));
-            String title = "NOTMINECRAFT";
+            String title = "NEBULARPG";
             g2.setColor(new Color(0x0b0d11));
             g2.drawString(title, 25, h - 44);
             g2.setColor(Color.WHITE);

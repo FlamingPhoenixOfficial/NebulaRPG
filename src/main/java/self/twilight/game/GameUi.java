@@ -580,7 +580,7 @@ public class GameUi {
 
     public void drawDebug(PerformanceMonitor stats, Player player) {
         String[] lines = {
-                "NotMineCraft " + version,
+                "NebulaRPG " + version,
                 String.format(Locale.ROOT, "FPS: %.0f  (%.2f ms per frame)", stats.getFps(), stats.getFrameMs()),
                 String.format(Locale.ROOT, "XYZ: %.2f / %.2f / %.2f   Facing: %s (yaw %.1f, pitch %.1f)",
                         player.pos.x, player.pos.y, player.pos.z, facing(player), player.yaw, player.pitch),

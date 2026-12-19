@@ -77,5 +77,5 @@ fun registerFatJar(name: String, baseName: String, mainClass: String, includeDep
     }
 }
 
-registerFatJar("gameJar", "NotMineCraft", "self.twilight.game.Main", true)
-registerFatJar("launcherJar", "NotMineCraftLauncher", "self.twilight.launcher.LauncherMain", false)
+registerFatJar("gameJar", "NebulaRPG", "self.twilight.game.Main", true)
+registerFatJar("launcherJar", "NebulaRPGLauncher", "self.twilight.launcher.LauncherMain", false)
