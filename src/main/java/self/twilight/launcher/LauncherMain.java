@@ -66,6 +66,10 @@ public class LauncherMain {
     private JLabel footerCaption;
     private JLabel footerDetail;
 
+    private final SupabaseAuth auth = new SupabaseAuth();
+    private SupabaseAuth.Session session;
+    private RoundedButton accountButton;
+
     private final List<Instance> instances = new ArrayList<>();
     private Instance selected;
     private String latestTag = null;
@@ -91,6 +95,8 @@ public class LauncherMain {
         }
 
         loadInstances();
+        restoreSession();
+        startSessionRefresher();
 
         frame = new JFrame("NebulaRPG Launcher");
         frame.setUndecorated(true);
@@ -146,6 +152,12 @@ public class LauncherMain {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 6));
         right.setOpaque(false);
+        accountButton = new RoundedButton("Sign in", BTN, TEXT, BTN_HOVER);
+        accountButton.setFont(uiFont(Font.BOLD, 12));
+        accountButton.setBorder(new EmptyBorder(5, 12, 5, 12));
+        accountButton.setToolTipText("Account");
+        accountButton.addActionListener(e -> accountDialog());
+        right.add(accountButton);
         WindowButton min = new WindowButton(false);
         min.addActionListener(e -> frame.setState(Frame.ICONIFIED));
         WindowButton close = new WindowButton(true);
@@ -336,13 +348,25 @@ public class LauncherMain {
             else latestPill.set(latestTag + " available", GREEN_BG, GREEN_FG);
         }
 
-        boolean canPlay = latestTag != null || installed != null;
+        boolean loggedIn = session != null;
+        if (accountButton != null) {
+            accountButton.setText(loggedIn ? shortEmail(session.email) : "Sign in");
+            accountButton.setToolTipText(loggedIn ? "Signed in as " + session.email : "Sign in or create an account");
+        }
+
+        boolean canPlay = loggedIn && (latestTag != null || installed != null);
         playButton.setEnabled(canPlay && !busy);
         checkButton.setEnabled(!busy);
-        playButton.setText(latestTag != null && (installed == null || !installed.equals(latestTag))
-                ? "Install & Play" : "Play");
+        if (!loggedIn) {
+            playButton.setText("Sign in to Play");
+        } else {
+            playButton.setText(latestTag != null && (installed == null || !installed.equals(latestTag))
+                    ? "Install & Play" : "Play");
+        }
 
-        if (latestTag != null && (installed == null || !installed.equals(latestTag))) {
+        if (!loggedIn) {
+            footerCaption.setText("Sign in Required");
+        } else if (latestTag != null && (installed == null || !installed.equals(latestTag))) {
             footerCaption.setText("Ready to Install");
         } else if (installed != null) {
             footerCaption.setText("Ready to Play");
@@ -367,7 +391,8 @@ public class LauncherMain {
     private void setBusy(boolean value) {
         busy = value;
         checkButton.setEnabled(!busy);
-        playButton.setEnabled(!busy && (latestTag != null || (selected != null && installedTagFor(selected) != null)));
+        playButton.setEnabled(!busy && session != null
+                && (latestTag != null || (selected != null && installedTagFor(selected) != null)));
     }
 
     // ------------------------------------------------------------- Actions
@@ -402,6 +427,10 @@ public class LauncherMain {
 
     private void installAndPlay() {
         if (busy || selected == null) return;
+        if (session == null) {
+            accountDialog();
+            return;
+        }
         Instance inst = selected;
         String tag = latestTag;
         String installed = installedTagFor(inst);
@@ -476,6 +505,358 @@ public class LauncherMain {
         } catch (IOException e) {
             setStatus("Could not start game: " + e.getMessage());
         }
+    }
+
+    // ------------------------------------------------------------- Account
+
+    private static String shortEmail(String email) {
+        if (email == null) return "Account";
+        return email.length() <= 24 ? email : email.substring(0, 22) + "\u2026";
+    }
+
+    /** Restores a saved session on startup. The access token is never stored, so it is refreshed first. */
+    private void restoreSession() {
+        Thread t = new Thread(() -> {
+            SupabaseAuth.Session stored = auth.loadStoredSession();
+            if (stored == null) return;
+            try {
+                SupabaseAuth.Session fresh = auth.refresh(stored.refreshToken, stored.email);
+                auth.storeSession(fresh);
+                SwingUtilities.invokeLater(() -> {
+                    session = fresh;
+                    refresh();
+                });
+            } catch (Exception e) {
+                auth.clearStoredSession();
+                SwingUtilities.invokeLater(this::refresh);
+            }
+        }, "session-restore");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Refreshes the session in the background before it expires. */
+    private void startSessionRefresher() {
+        javax.swing.Timer timer = new javax.swing.Timer(5 * 60 * 1000, e -> {
+            SupabaseAuth.Session current = session;
+            if (current == null) return;
+            long now = System.currentTimeMillis() / 1000L;
+            if (current.expiresAt - now > 15 * 60) return;
+            Thread t = new Thread(() -> {
+                try {
+                    SupabaseAuth.Session fresh = auth.refresh(current.refreshToken, current.email);
+                    if (session == null || !fresh.userId.equals(session.userId)) return;
+                    auth.storeSession(fresh);
+                    SwingUtilities.invokeLater(() -> {
+                        session = fresh;
+                        refresh();
+                    });
+                } catch (Exception ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        session = null;
+                        auth.clearStoredSession();
+                        setStatus("Session expired. Please sign in again.");
+                        refresh();
+                    });
+                }
+            }, "session-refresh");
+            t.setDaemon(true);
+            t.start();
+        });
+        timer.setRepeats(true);
+        timer.start();
+    }
+
+    private void accountDialog() {
+        JDialog dialog = new JDialog(frame, "NebulaRPG Account", true);
+        dialog.setResizable(false);
+        if (session != null) {
+            showSignedInDialog(dialog);
+        } else {
+            showAuthDialog(dialog);
+        }
+        dialog.setLocationRelativeTo(frame);
+        dialog.setVisible(true);
+    }
+
+    private void showSignedInDialog(JDialog dialog) {
+        SupabaseAuth.Session current = session;
+        JPanel content = new JPanel();
+        content.setBackground(CARD);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBorder(new EmptyBorder(18, 18, 18, 18));
+
+        JLabel heading = new JLabel("Signed in");
+        heading.setFont(uiFont(Font.BOLD, 15));
+        heading.setForeground(TEXT);
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(heading);
+        content.add(Box.createVerticalStrut(10));
+        content.add(infoLabel("Email: " + current.email));
+        content.add(infoLabel("User ID: " + current.userId));
+        content.add(Box.createVerticalStrut(16));
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        RoundedButton signOut = new RoundedButton("Sign out", BTN, TEXT, BTN_HOVER);
+        signOut.addActionListener(e -> {
+            signOut.setEnabled(false);
+            Thread t = new Thread(() -> {
+                auth.signOut(current);
+                auth.clearStoredSession();
+                SwingUtilities.invokeLater(() -> {
+                    session = null;
+                    dialog.dispose();
+                    setStatus("Signed out");
+                    refresh();
+                });
+            }, "sign-out");
+            t.setDaemon(true);
+            t.start();
+        });
+        RoundedButton close = new RoundedButton("Close", GREEN, Color.WHITE, GREEN_HOVER);
+        close.addActionListener(e -> dialog.dispose());
+        buttons.add(signOut);
+        buttons.add(close);
+        content.add(buttons);
+
+        dialog.setContentPane(content);
+        dialog.pack();
+    }
+
+    private void showAuthDialog(JDialog dialog) {
+        JPanel content = new JPanel();
+        content.setBackground(CARD);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBorder(new EmptyBorder(18, 18, 18, 18));
+
+        JLabel heading = new JLabel("Sign in");
+        heading.setFont(uiFont(Font.BOLD, 15));
+        heading.setForeground(TEXT);
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel emailLabel = fieldLabel("Email");
+        JTextField emailField = textField();
+
+        JLabel passwordLabel = fieldLabel("Password");
+        JPasswordField passwordField = passwordField();
+
+        JLabel confirmLabel = fieldLabel("Confirm password");
+        JPasswordField confirmField = passwordField();
+
+        JLabel hint = new JLabel("Use at least " + SupabaseAuth.MIN_PASSWORD_LENGTH + " characters.");
+        hint.setFont(uiFont(Font.PLAIN, 11));
+        hint.setForeground(MUTED);
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel message = new JLabel(" ");
+        message.setFont(uiFont(Font.PLAIN, 12));
+        message.setForeground(new Color(0xf5b84a));
+        message.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        RoundedButton submit = new RoundedButton("Sign in", GREEN, Color.WHITE, GREEN_HOVER);
+        RoundedButton toggle = new RoundedButton("Need an account? Create one", BTN, TEXT, BTN_HOVER);
+        toggle.setFont(uiFont(Font.PLAIN, 12));
+
+        final boolean[] createMode = {false};
+
+        Runnable applyMode = () -> {
+            boolean create = createMode[0];
+            heading.setText(create ? "Create account" : "Sign in");
+            submit.setText(create ? "Create account" : "Sign in");
+            toggle.setText(create ? "Already have an account? Sign in" : "Need an account? Create one");
+            confirmLabel.setVisible(create);
+            confirmField.setVisible(create);
+            hint.setVisible(create);
+            message.setText(" ");
+            dialog.pack();
+        };
+
+        toggle.addActionListener(e -> {
+            createMode[0] = !createMode[0];
+            applyMode.run();
+        });
+
+        Runnable submitAction = () -> {
+            String email = emailField.getText().trim();
+            String password = new String(passwordField.getPassword());
+            String confirm = new String(confirmField.getPassword());
+            boolean create = createMode[0];
+
+            if (!isValidEmail(email)) {
+                message.setText("Enter a valid email address.");
+                return;
+            }
+            if (create) {
+                if (password.length() < SupabaseAuth.MIN_PASSWORD_LENGTH) {
+                    message.setText("Password must be at least " + SupabaseAuth.MIN_PASSWORD_LENGTH + " characters.");
+                    return;
+                }
+                if (!password.equals(confirm)) {
+                    message.setText("Passwords do not match.");
+                    return;
+                }
+            } else if (password.isEmpty()) {
+                message.setText("Enter your password.");
+                return;
+            }
+
+            message.setForeground(MUTED);
+            message.setText(create ? "Creating account..." : "Signing in...");
+            submit.setEnabled(false);
+            toggle.setEnabled(false);
+            emailField.setEnabled(false);
+            passwordField.setEnabled(false);
+            confirmField.setEnabled(false);
+
+            Thread t = new Thread(() -> {
+                try {
+                    SupabaseAuth.Session newSession;
+                    boolean needsConfirm = false;
+                    if (create) {
+                        SupabaseAuth.SignUpResult result = auth.signUp(email, password);
+                        needsConfirm = result.needsEmailConfirmation;
+                        newSession = result.session;
+                    } else {
+                        newSession = auth.signIn(email, password);
+                    }
+                    if (needsConfirm) {
+                        SwingUtilities.invokeLater(() -> {
+                            message.setForeground(GREEN_FG);
+                            message.setText("<html>Account created. Check your email and click the<br>confirmation link, then sign in here.</html>");
+                            passwordField.setText("");
+                            confirmField.setText("");
+                            submit.setEnabled(true);
+                            toggle.setEnabled(true);
+                            emailField.setEnabled(true);
+                            passwordField.setEnabled(true);
+                            confirmField.setEnabled(true);
+                            createMode[0] = false;
+                            applyMode.run();
+                            message.setForeground(GREEN_FG);
+                            message.setText("<html>Account created. Check your email and click the<br>confirmation link, then sign in here.</html>");
+                        });
+                        return;
+                    }
+                    final SupabaseAuth.Session signedIn = newSession;
+                    auth.storeSession(signedIn);
+                    SwingUtilities.invokeLater(() -> {
+                        session = signedIn;
+                        dialog.dispose();
+                        setStatus("Signed in as " + signedIn.email);
+                        refresh();
+                    });
+                } catch (SupabaseAuth.AuthException ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        message.setForeground(new Color(0xf5b84a));
+                        message.setText("<html>" + escapeHtml(ex.getMessage()) + "</html>");
+                        submit.setEnabled(true);
+                        toggle.setEnabled(true);
+                        emailField.setEnabled(true);
+                        passwordField.setEnabled(true);
+                        confirmField.setEnabled(true);
+                    });
+                } catch (Exception ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        message.setForeground(new Color(0xf5b84a));
+                        message.setText("Something went wrong. Please try again.");
+                        submit.setEnabled(true);
+                        toggle.setEnabled(true);
+                        emailField.setEnabled(true);
+                        passwordField.setEnabled(true);
+                        confirmField.setEnabled(true);
+                    });
+                }
+            }, "auth-request");
+            t.setDaemon(true);
+            t.start();
+        };
+
+        submit.addActionListener(e -> submitAction.run());
+        emailField.addActionListener(e -> passwordField.requestFocusInWindow());
+        passwordField.addActionListener(e -> {
+            if (createMode[0]) confirmField.requestFocusInWindow();
+            else submitAction.run();
+        });
+        confirmField.addActionListener(e -> submitAction.run());
+
+        content.add(heading);
+        content.add(Box.createVerticalStrut(12));
+        content.add(emailLabel);
+        content.add(Box.createVerticalStrut(5));
+        content.add(emailField);
+        content.add(Box.createVerticalStrut(10));
+        content.add(passwordLabel);
+        content.add(Box.createVerticalStrut(5));
+        content.add(passwordField);
+        content.add(Box.createVerticalStrut(10));
+        content.add(confirmLabel);
+        content.add(Box.createVerticalStrut(5));
+        content.add(confirmField);
+        content.add(Box.createVerticalStrut(6));
+        content.add(hint);
+        content.add(Box.createVerticalStrut(10));
+        content.add(message);
+        content.add(Box.createVerticalStrut(12));
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        RoundedButton cancel = new RoundedButton("Cancel", BTN, TEXT, BTN_HOVER);
+        cancel.addActionListener(e -> dialog.dispose());
+        buttons.add(toggle);
+        buttons.add(cancel);
+        buttons.add(submit);
+        content.add(buttons);
+
+        dialog.setContentPane(content);
+        applyMode.run();
+    }
+
+    private static JLabel fieldLabel(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(uiFont(Font.BOLD, 12));
+        l.setForeground(MUTED);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return l;
+    }
+
+    private static JTextField textField() {
+        JTextField f = new JTextField();
+        f.setMaximumSize(new Dimension(340, 32));
+        f.setPreferredSize(new Dimension(340, 32));
+        f.setFont(uiFont(Font.PLAIN, 13));
+        f.setBackground(BTN);
+        f.setForeground(TEXT);
+        f.setCaretColor(TEXT);
+        f.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER), new EmptyBorder(4, 8, 4, 8)));
+        f.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return f;
+    }
+
+    private static JPasswordField passwordField() {
+        JPasswordField f = new JPasswordField();
+        f.setMaximumSize(new Dimension(340, 32));
+        f.setPreferredSize(new Dimension(340, 32));
+        f.setFont(uiFont(Font.PLAIN, 13));
+        f.setBackground(BTN);
+        f.setForeground(TEXT);
+        f.setCaretColor(TEXT);
+        f.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER), new EmptyBorder(4, 8, 4, 8)));
+        f.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return f;
+    }
+
+    private static boolean isValidEmail(String email) {
+        return email != null && email.length() <= 254
+                && email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     // ------------------------------------------------------------ Dialogs
