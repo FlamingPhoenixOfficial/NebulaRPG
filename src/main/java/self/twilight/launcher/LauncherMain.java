@@ -514,14 +514,17 @@ public class LauncherMain {
         return email.length() <= 24 ? email : email.substring(0, 22) + "\u2026";
     }
 
-    /** Restores a saved session on startup. The access token is never stored, so it is refreshed first. */
+    /**
+     * Restores a saved session on startup. Only the encrypted refresh token is on disk,
+     * so it is exchanged for a fresh session. The access token stays in memory only.
+     */
     private void restoreSession() {
         Thread t = new Thread(() -> {
-            SupabaseAuth.Session stored = auth.loadStoredSession();
-            if (stored == null) return;
+            String storedRefresh = auth.loadStoredRefreshToken();
+            if (storedRefresh == null) return;
             try {
-                SupabaseAuth.Session fresh = auth.refresh(stored.refreshToken, stored.email);
-                auth.storeSession(fresh);
+                SupabaseAuth.Session fresh = auth.refresh(storedRefresh, null);
+                auth.storeRefreshToken(fresh.refreshToken);
                 SwingUtilities.invokeLater(() -> {
                     session = fresh;
                     refresh();
@@ -546,7 +549,7 @@ public class LauncherMain {
                 try {
                     SupabaseAuth.Session fresh = auth.refresh(current.refreshToken, current.email);
                     if (session == null || !fresh.userId.equals(session.userId)) return;
-                    auth.storeSession(fresh);
+                    auth.storeRefreshToken(fresh.refreshToken);
                     SwingUtilities.invokeLater(() -> {
                         session = fresh;
                         refresh();
@@ -740,7 +743,7 @@ public class LauncherMain {
                         return;
                     }
                     final SupabaseAuth.Session signedIn = newSession;
-                    auth.storeSession(signedIn);
+                    auth.storeRefreshToken(signedIn.refreshToken);
                     SwingUtilities.invokeLater(() -> {
                         session = signedIn;
                         dialog.dispose();

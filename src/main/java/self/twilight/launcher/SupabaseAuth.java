@@ -198,31 +198,29 @@ public final class SupabaseAuth {
 
     // ---------------------------------------------------------- Session storage
 
-    public Session loadStoredSession() {
+    /**
+     * Returns the saved refresh token, or null. The file holds only the encrypted refresh token:
+     * no access token, no email, no user ID. The rest of the session is fetched fresh on startup.
+     */
+    public String loadStoredRefreshToken() {
         try {
             if (!Files.isRegularFile(SESSION_FILE)) return null;
             byte[] raw = Files.readAllBytes(SESSION_FILE);
             byte[] plain = unprotect(raw);
             if (plain == null) return null;
-            String json = new String(plain, StandardCharsets.UTF_8);
-            String refresh = jsonString(json, "refresh_token");
-            String userId = jsonString(json, "user_id");
-            String email = jsonString(json, "email");
-            if (refresh == null || userId == null || email == null) return null;
-            // Access token is not stored; it is fetched fresh on startup.
-            return new Session(null, refresh, 0, userId, email);
+            String token = new String(plain, StandardCharsets.UTF_8).trim();
+            if (token.isEmpty() || !token.matches("[A-Za-z0-9._~+/=-]+")) return null;
+            return token;
         } catch (Exception e) {
             return null;
         }
     }
 
-    public void storeSession(Session session) {
+    /** Saves only the refresh token, encrypted. The access token is never written to disk. */
+    public void storeRefreshToken(String refreshToken) {
         try {
             Files.createDirectories(SESSION_FILE.getParent());
-            String json = "{\"refresh_token\":" + quote(session.refreshToken)
-                    + ",\"user_id\":" + quote(session.userId)
-                    + ",\"email\":" + quote(session.email) + "}";
-            byte[] data = protect(json.getBytes(StandardCharsets.UTF_8));
+            byte[] data = protect(refreshToken.getBytes(StandardCharsets.UTF_8));
             Files.write(SESSION_FILE, data);
             restrictPermissions(SESSION_FILE);
         } catch (Exception ignored) {
