@@ -9,6 +9,9 @@ import static org.lwjgl.opengl.GL20.*;
 
 public class ShaderProgram {
     private final int program;
+    private final int mvpLoc;
+    private final int texLoc;
+    private final int brightnessLoc;
 
     public ShaderProgram() {
         int vs = compile(GL_VERTEX_SHADER, """
@@ -30,10 +33,11 @@ public class ShaderProgram {
                 in vec2 vUV;
                 in float vShade;
                 uniform sampler2D uTex;
+                uniform float uBrightness;
                 out vec4 FragColor;
                 void main() {
                     vec4 c = texture(uTex, vUV);
-                    FragColor = vec4(c.rgb * vShade, 1.0);
+                    FragColor = vec4(clamp(c.rgb * vShade * uBrightness, 0.0, 1.0), 1.0);
                 }
                 """);
 
@@ -46,6 +50,9 @@ public class ShaderProgram {
         }
         glDeleteShader(vs);
         glDeleteShader(fs);
+        mvpLoc = glGetUniformLocation(program, "uMVP");
+        texLoc = glGetUniformLocation(program, "uTex");
+        brightnessLoc = glGetUniformLocation(program, "uBrightness");
     }
 
     private static int compile(int type, String source) {
@@ -66,11 +73,15 @@ public class ShaderProgram {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer buf = stack.mallocFloat(16);
             mvp.get(buf);
-            glUniformMatrix4fv(glGetUniformLocation(program, "uMVP"), false, buf);
+            glUniformMatrix4fv(mvpLoc, false, buf);
         }
     }
 
     public void setTexture(int unit) {
-        glUniform1i(glGetUniformLocation(program, "uTex"), unit);
+        glUniform1i(texLoc, unit);
+    }
+
+    public void setBrightness(float brightness) {
+        glUniform1f(brightnessLoc, brightness);
     }
 }
