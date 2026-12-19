@@ -28,8 +28,19 @@ public class UiRenderer {
     public static final int FONT_HEADING = 2;
     public static final int FONT_TITLE = 3;
 
-    private static final float[] FONT_SIZES = {15f, 19f, 30f, 62f};
+    private static final float[] FONT_SIZES = {14f, 18f, 27f, 66f};
     private static final int[] FONT_STYLES = {Font.PLAIN, Font.PLAIN, Font.BOLD, Font.BOLD};
+    private static final String BODY_FAMILY = pickFont("Segoe UI", "SansSerif");
+    private static final String DISPLAY_FAMILY = pickFont("Palatino Linotype", "Book Antiqua", "Georgia", "Serif");
+
+    private static String pickFont(String... names) {
+        java.util.Set<String> available = new java.util.HashSet<>(java.util.Arrays.asList(
+                java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
+        for (String name : names) {
+            if (available.contains(name)) return name;
+        }
+        return Font.SERIF;
+    }
     private static final int FIRST_CHAR = 32;
     private static final int LAST_CHAR = 255;
     private static final int GLYPH_COUNT = LAST_CHAR - FIRST_CHAR + 1;
@@ -172,7 +183,8 @@ public class UiRenderer {
         int[] cellH = new int[FONT_SIZES.length];
         for (int f = 0; f < FONT_SIZES.length; f++) {
             int px = Math.max(8, Math.round(FONT_SIZES[f] * scale));
-            awtFonts[f] = new Font(Font.SANS_SERIF, FONT_STYLES[f], px);
+            String family = f == FONT_SMALL || f == FONT_BODY ? BODY_FAMILY : DISPLAY_FAMILY;
+            awtFonts[f] = new Font(family, FONT_STYLES[f], px);
             metrics[f] = sg.getFontMetrics(awtFonts[f]);
             cellH[f] = metrics[f].getAscent() + metrics[f].getDescent() + 2;
         }
@@ -333,6 +345,12 @@ public class UiRenderer {
 
     public void quad(float x, float y, float w, float h, float r, float g, float b, float a) {
         solidQuad(x, y, w, h, r, g, b, a);
+    }
+
+    /** Filled triangle, used for ornaments, emblems and small icons. */
+    public void triangle(float x1, float y1, float x2, float y2, float x3, float y3,
+                         float r, float g, float b, float a) {
+        solidTri(x1, y1, x2, y2, x3, y3, r, g, b, a);
     }
 
     public void roundedRect(float x, float y, float w, float h, float radius, float r, float g, float b, float a) {

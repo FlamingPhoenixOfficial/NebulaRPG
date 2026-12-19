@@ -475,7 +475,7 @@ public class Main implements GameUi.Host {
             float mx = (float) (cx[0] * ratioX) / scale;
             float my = (float) (cy[0] * ratioY) / scale;
             boolean leftDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-            ui.draw(lw, lh, mx, my, leftDown, uiLeftPresses, uiLeftReleases);
+            ui.draw(lw, lh, mx, my, leftDown, uiLeftPresses, uiLeftReleases, stats);
             uiLeftPresses = 0;
             uiLeftReleases = 0;
         }
@@ -569,7 +569,8 @@ public class Main implements GameUi.Host {
         StringBuilder screenInfo = new StringBuilder();
         GameUi.Screen[] screens = {
                 GameUi.Screen.MAIN_MENU, GameUi.Screen.PAUSE, GameUi.Screen.OPTIONS,
-                GameUi.Screen.SOUNDS, GameUi.Screen.SETTINGS, GameUi.Screen.CONTROLS
+                GameUi.Screen.SOUNDS, GameUi.Screen.SETTINGS, GameUi.Screen.CONTROLS,
+                GameUi.Screen.SERVERS
         };
         long minBright = Long.MAX_VALUE;
         for (GameUi.Screen s : screens) {
