@@ -97,6 +97,16 @@ public final class SupabaseAuth {
         return parseSession(res.body(), fallbackEmail);
     }
 
+    /**
+     * Sends a password reset email through Supabase Auth. For unknown emails the service still
+     * answers success, so the caller must show a neutral message and not reveal if an account exists.
+     */
+    public void resetPassword(String email) throws AuthException {
+        String body = "{\"email\":" + quote(email) + "}";
+        HttpResponse<String> res = send(authRequest("/auth/v1/recover", PUBLISHABLE_KEY, body));
+        checkError(res, false);
+    }
+
     /** Best-effort revoke. Local sign out always happens even if the network call fails. */
     public void signOut(Session session) {
         if (session == null) return;
@@ -163,6 +173,9 @@ public final class SupabaseAuth {
         }
         if (lower.contains("unable to validate email") || lower.contains("invalid email")) {
             throw new AuthException("That email address is not valid.");
+        }
+        if (lower.contains("for security purposes") || lower.contains("only request this after")) {
+            throw new AuthException("Please wait a moment before trying again.");
         }
         if (lower.contains("email rate limit") || lower.contains("over_email_send_rate_limit")) {
             throw new AuthException("Too many emails sent. Wait a bit and try again.");

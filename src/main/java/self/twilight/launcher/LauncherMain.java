@@ -661,31 +661,55 @@ public class LauncherMain {
         RoundedButton submit = new RoundedButton("Sign in", GREEN, Color.WHITE, GREEN_HOVER);
         RoundedButton toggle = new RoundedButton("Need an account? Create one", BTN, TEXT, BTN_HOVER);
         toggle.setFont(uiFont(Font.PLAIN, 12));
+        RoundedButton forgot = new RoundedButton("Forgot password?", BTN, TEXT, BTN_HOVER);
+        forgot.setFont(uiFont(Font.PLAIN, 12));
+        forgot.setBorder(new EmptyBorder(6, 10, 6, 10));
+        forgot.setToolTipText("Send a password reset link to your email");
 
-        final boolean[] createMode = {false};
+        JLabel forgotNote = new JLabel("<html>Enter your email. We will send you a link to<br>choose a new password.</html>");
+        forgotNote.setFont(uiFont(Font.PLAIN, 12));
+        forgotNote.setForeground(MUTED);
+        forgotNote.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        // 0 = sign in, 1 = create account, 2 = forgot password
+        final int[] mode = {0};
 
         Runnable applyMode = () -> {
-            boolean create = createMode[0];
-            heading.setText(create ? "Create account" : "Sign in");
-            submit.setText(create ? "Create account" : "Sign in");
-            toggle.setText(create ? "Already have an account? Sign in" : "Need an account? Create one");
+            boolean create = mode[0] == 1;
+            boolean forgotMode = mode[0] == 2;
+            heading.setText(create ? "Create account" : forgotMode ? "Reset password" : "Sign in");
+            submit.setText(create ? "Create account" : forgotMode ? "Send reset email" : "Sign in");
+            toggle.setText(create ? "Already have an account? Sign in"
+                    : forgotMode ? "Back to sign in" : "Need an account? Create one");
+            passwordLabel.setVisible(!forgotMode);
+            passwordField.setVisible(!forgotMode);
             confirmLabel.setVisible(create);
             confirmField.setVisible(create);
             hint.setVisible(create);
+            forgot.setVisible(!create && !forgotMode);
+            forgotNote.setVisible(forgotMode);
+            message.setForeground(new Color(0xf5b84a));
             message.setText(" ");
             dialog.pack();
         };
 
         toggle.addActionListener(e -> {
-            createMode[0] = !createMode[0];
+            mode[0] = mode[0] == 0 ? 1 : 0;
             applyMode.run();
+        });
+
+        forgot.addActionListener(e -> {
+            mode[0] = 2;
+            applyMode.run();
+            emailField.requestFocusInWindow();
         });
 
         Runnable submitAction = () -> {
             String email = emailField.getText().trim();
             String password = new String(passwordField.getPassword());
             String confirm = new String(confirmField.getPassword());
-            boolean create = createMode[0];
+            boolean create = mode[0] == 1;
+            boolean forgotMode = mode[0] == 2;
 
             if (!isValidEmail(email)) {
                 message.setText("Enter a valid email address.");
@@ -700,13 +724,13 @@ public class LauncherMain {
                     message.setText("Passwords do not match.");
                     return;
                 }
-            } else if (password.isEmpty()) {
+            } else if (!forgotMode && password.isEmpty()) {
                 message.setText("Enter your password.");
                 return;
             }
 
             message.setForeground(MUTED);
-            message.setText(create ? "Creating account..." : "Signing in...");
+            message.setText(forgotMode ? "Sending reset email..." : create ? "Creating account..." : "Signing in...");
             submit.setEnabled(false);
             toggle.setEnabled(false);
             emailField.setEnabled(false);
@@ -715,6 +739,19 @@ public class LauncherMain {
 
             Thread t = new Thread(() -> {
                 try {
+                    if (forgotMode) {
+                        auth.resetPassword(email);
+                        SwingUtilities.invokeLater(() -> {
+                            message.setForeground(GREEN_FG);
+                            message.setText("<html>If an account exists for that email, a reset<br>link is on its way. Check your inbox.</html>");
+                            submit.setEnabled(true);
+                            toggle.setEnabled(true);
+                            emailField.setEnabled(true);
+                            passwordField.setEnabled(true);
+                            confirmField.setEnabled(true);
+                        });
+                        return;
+                    }
                     SupabaseAuth.Session newSession;
                     boolean needsConfirm = false;
                     if (create) {
@@ -735,7 +772,7 @@ public class LauncherMain {
                             emailField.setEnabled(true);
                             passwordField.setEnabled(true);
                             confirmField.setEnabled(true);
-                            createMode[0] = false;
+                            mode[0] = 0;
                             applyMode.run();
                             message.setForeground(GREEN_FG);
                             message.setText("<html>Account created. Check your email and click the<br>confirmation link, then sign in here.</html>");
@@ -779,13 +816,15 @@ public class LauncherMain {
         submit.addActionListener(e -> submitAction.run());
         emailField.addActionListener(e -> passwordField.requestFocusInWindow());
         passwordField.addActionListener(e -> {
-            if (createMode[0]) confirmField.requestFocusInWindow();
+            if (mode[0] == 1) confirmField.requestFocusInWindow();
             else submitAction.run();
         });
         confirmField.addActionListener(e -> submitAction.run());
 
         content.add(heading);
-        content.add(Box.createVerticalStrut(12));
+        content.add(Box.createVerticalStrut(8));
+        content.add(forgotNote);
+        content.add(Box.createVerticalStrut(4));
         content.add(emailLabel);
         content.add(Box.createVerticalStrut(5));
         content.add(emailField);
@@ -793,6 +832,8 @@ public class LauncherMain {
         content.add(passwordLabel);
         content.add(Box.createVerticalStrut(5));
         content.add(passwordField);
+        content.add(Box.createVerticalStrut(4));
+        content.add(forgot);
         content.add(Box.createVerticalStrut(10));
         content.add(confirmLabel);
         content.add(Box.createVerticalStrut(5));
@@ -814,6 +855,7 @@ public class LauncherMain {
         content.add(buttons);
 
         dialog.setContentPane(content);
+        mode[0] = 0;
         applyMode.run();
     }
 
