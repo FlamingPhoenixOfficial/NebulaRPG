@@ -1,9 +1,9 @@
 package self.twilight.launcher;
 
+import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
-import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
@@ -31,12 +32,10 @@ import java.util.stream.Stream;
 
 public class LauncherMain {
     private static final String DEFAULT_REPO = "FlamingPhoenixOfficial/NebulaRPG";
-    private static final String INSTANCE_VANILLA = "vanilla";
 
     private static final Path BASE = Path.of(System.getProperty("user.home"), ".nebulapg");
     private static final Path CONFIG = BASE.resolve("launcher.properties");
     private static final Path VERSIONS = BASE.resolve("versions");
-    private static final Path INSTANCES = BASE.resolve("instances");
 
     // Theme
     static final Color BG = new Color(0x14171d);
@@ -65,7 +64,6 @@ public class LauncherMain {
     private JLabel latestValue;
     private Pill latestPill;
     private JLabel statusLine;
-    private JComboBox<Instance> instanceBox;
     private JButton checkButton;
     private RoundedButton playButton;
     private JLabel footerCaption;
@@ -75,8 +73,6 @@ public class LauncherMain {
     private SupabaseAuth.Session session;
     private RoundedButton accountButton;
 
-    private final List<Instance> instances = new ArrayList<>();
-    private Instance selected;
     private String latestTag = null;
     private String latestAssetUrl = null;
     private boolean busy = false;
@@ -95,11 +91,9 @@ public class LauncherMain {
     private void show() {
         try {
             Files.createDirectories(VERSIONS);
-            Files.createDirectories(INSTANCES);
         } catch (IOException ignored) {
         }
-
-        loadInstances();
+        pruneOldVersions();
         restoreSession();
         startSessionRefresher();
 
@@ -107,6 +101,7 @@ public class LauncherMain {
         frame.setUndecorated(true);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setResizable(false);
+        frame.setIconImage(loadLogo(64));
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(BG);
@@ -120,7 +115,7 @@ public class LauncherMain {
 
         frame.setContentPane(root);
         frame.pack();
-        frame.setSize(780, 560);
+        frame.setSize(780, 480);
         frame.setLocationRelativeTo(null);
 
         JPanel glass = new JPanel(new BorderLayout());
@@ -130,7 +125,7 @@ public class LauncherMain {
         glass.setVisible(true);
 
         frame.setVisible(true);
-        refreshInstanceBox(selected);
+        refresh();
     }
 
     private JPanel buildTitleBar() {
@@ -141,7 +136,7 @@ public class LauncherMain {
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         left.setOpaque(false);
-        JLabel icon = new JLabel(new ImageIcon(drawLogo(20)));
+        JLabel icon = new JLabel(new ImageIcon(loadLogo(20)));
         JLabel title = new JLabel("NebulaRPG Launcher");
         title.setFont(uiFont(Font.BOLD, 15));
         title.setForeground(TEXT);
@@ -233,50 +228,6 @@ public class LauncherMain {
         status.setAlignmentX(Component.LEFT_ALIGNMENT);
         body.add(status);
         body.add(Box.createVerticalStrut(10));
-
-        // Instance row
-        RoundedPanel instanceRow = new RoundedPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
-        JLabel instLabel = new JLabel("Instance");
-        instLabel.setFont(uiFont(Font.BOLD, 12));
-        instLabel.setForeground(MUTED);
-
-        instanceBox = new JComboBox<>();
-        instanceBox.setPreferredSize(new Dimension(300, 30));
-        instanceBox.setFont(uiFont(Font.PLAIN, 13));
-        instanceBox.setBackground(BTN);
-        instanceBox.setForeground(TEXT);
-        instanceBox.setFocusable(false);
-        instanceBox.setBorder(BorderFactory.createLineBorder(BORDER));
-        instanceBox.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                                                          boolean isSelected, boolean cellHasFocus) {
-                JLabel l = (JLabel) super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-                l.setText(value == null ? "" : value.toString());
-                l.setBorder(new EmptyBorder(4, 8, 4, 8));
-                l.setBackground(isSelected ? BTN_HOVER : BTN);
-                l.setForeground(TEXT);
-                return l;
-            }
-        });
-        instanceBox.addActionListener(e -> {
-            Instance picked = (Instance) instanceBox.getSelectedItem();
-            if (picked != null && picked != selected) {
-                selected = picked;
-                saveLastInstance(picked.id);
-                refresh();
-            }
-        });
-
-        RoundedButton newInstance = new RoundedButton("+ New Instance", BTN, TEXT, BTN_HOVER);
-        newInstance.addActionListener(e -> newInstanceDialog());
-
-        instanceRow.add(instLabel);
-        instanceRow.add(instanceBox);
-        instanceRow.add(newInstance);
-        instanceRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-        body.add(instanceRow);
-
         body.add(Box.createVerticalGlue());
 
         // Footer
@@ -331,7 +282,7 @@ public class LauncherMain {
     // ------------------------------------------------------------ State/UI
 
     private void refresh() {
-        String installed = selected == null ? null : installedTagFor(selected);
+        String installed = installedTag();
         String plain = installed == null ? null : stripV(installed);
 
         installedValue.setText("Installed version: " + (plain == null ? "none" : plain));
@@ -397,7 +348,7 @@ public class LauncherMain {
         busy = value;
         checkButton.setEnabled(!busy);
         playButton.setEnabled(!busy && session != null
-                && (latestTag != null || (selected != null && installedTagFor(selected) != null)));
+                && (latestTag != null || installedTag() != null));
     }
 
     // ------------------------------------------------------------- Actions
@@ -412,7 +363,7 @@ public class LauncherMain {
                     latestTag = release.tag;
                     latestAssetUrl = release.downloadUrl;
                     busy = false;
-                    String installed = selected == null ? null : installedTagFor(selected);
+                    String installed = installedTag();
                     if (release.tag.equals(installed)) {
                         statusLine.setText("You have the latest version");
                     } else {
@@ -431,14 +382,13 @@ public class LauncherMain {
     }
 
     private void installAndPlay() {
-        if (busy || selected == null) return;
+        if (busy) return;
         if (session == null) {
             accountDialog();
             return;
         }
-        Instance inst = selected;
         String tag = latestTag;
-        String installed = installedTagFor(inst);
+        String installed = installedTag();
 
         if (tag != null && !tag.equals(installed)) {
             String url = latestAssetUrl;
@@ -446,23 +396,30 @@ public class LauncherMain {
             setBusy(true);
             setStatus("Downloading " + tag + "...");
             new Thread(() -> {
+                Path dir = VERSIONS.resolve(tag);
+                Path tmp = null;
                 try {
-                    Path dir = VERSIONS.resolve(tag);
                     Files.createDirectories(dir);
                     String version = stripV(tag);
                     Path jar = dir.resolve("NebulaRPG-" + version + ".jar");
-                    Path tmp = dir.resolve("NebulaRPG-" + version + ".jar.part");
+                    tmp = dir.resolve("NebulaRPG-" + version + ".jar.part");
                     download(url, tmp);
                     Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING);
+                    // Replace the old update: only the new version stays on disk.
+                    removeOtherVersions(tag);
                     SwingUtilities.invokeLater(() -> {
-                        inst.version = tag;
-                        saveInstance(inst);
                         busy = false;
-                        statusLine.setText("Downloaded " + tag + " for " + inst.name);
+                        statusLine.setText("Downloaded " + tag + ". Old versions removed.");
                         refresh();
-                        launch(inst, jar, tag);
+                        launch(jar, tag);
                     });
                 } catch (Exception e) {
+                    if (tmp != null) {
+                        try {
+                            Files.deleteIfExists(tmp);
+                        } catch (IOException ignored) {
+                        }
+                    }
                     SwingUtilities.invokeLater(() -> {
                         busy = false;
                         statusLine.setText("Download failed: " + e.getMessage());
@@ -473,39 +430,30 @@ public class LauncherMain {
             return;
         }
 
-        String useTag = installed != null ? installed : tag;
-        Path jar = jarFor(useTag);
+        Path jar = jarFor(installed);
         if (jar == null) {
             setStatus("No version installed. Press Check for updates first");
             return;
         }
-        launch(inst, jar, useTag);
+        launch(jar, installed);
     }
 
-    private void launch(Instance inst, Path jar, String tag) {
+    private void launch(Path jar, String tag) {
         try {
             Path java = Path.of(System.getProperty("java.home"), "bin", "java.exe");
             if (!Files.exists(java)) java = Path.of(System.getProperty("java.home"), "bin", "java");
 
             List<String> cmd = new ArrayList<>();
             cmd.add(java.toString());
-            // Vanilla instances run the game jar alone: no mods, no extra classpath.
-            if (INSTANCE_VANILLA.equals(inst.type)) {
-                cmd.add("-Dnebulapg.vanilla=true");
-            }
             cmd.add("-jar");
             cmd.add(jar.toString());
 
             ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(inst.dir.toFile());
+            pb.directory(BASE.toFile());
             pb.inheritIO();
             pb.start();
 
-            if (inst.version == null || !inst.version.equals(tag)) {
-                inst.version = tag;
-                saveInstance(inst);
-            }
-            setStatus("Started " + inst.name + " (" + tag + ")");
+            setStatus("Started NebulaRPG (" + tag + ")");
             refresh();
         } catch (IOException e) {
             setStatus("Could not start game: " + e.getMessage());
@@ -1122,85 +1070,6 @@ public class LauncherMain {
 
     // ------------------------------------------------------------ Dialogs
 
-    private void newInstanceDialog() {
-        JDialog dialog = new JDialog(frame, "New Instance", true);
-        dialog.setResizable(false);
-        JPanel content = new JPanel();
-        content.setBackground(CARD);
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBorder(new EmptyBorder(16, 16, 16, 16));
-
-        JLabel nameLabel = new JLabel("Instance name");
-        nameLabel.setFont(uiFont(Font.BOLD, 12));
-        nameLabel.setForeground(MUTED);
-        nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JTextField nameField = new JTextField("New World");
-        nameField.setMaximumSize(new Dimension(320, 32));
-        nameField.setPreferredSize(new Dimension(320, 32));
-        nameField.setBackground(BTN);
-        nameField.setForeground(TEXT);
-        nameField.setCaretColor(TEXT);
-        nameField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(BORDER), new EmptyBorder(4, 8, 4, 8)));
-        nameField.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel typeLabel = new JLabel("Game type");
-        typeLabel.setFont(uiFont(Font.BOLD, 12));
-        typeLabel.setForeground(MUTED);
-        typeLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        String[] types = {"Vanilla \u2014 no mods"};
-        JComboBox<String> typeBox = new JComboBox<>(types);
-        typeBox.setMaximumSize(new Dimension(320, 32));
-        typeBox.setPreferredSize(new Dimension(320, 32));
-        typeBox.setBackground(BTN);
-        typeBox.setForeground(TEXT);
-        typeBox.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        buttons.setOpaque(false);
-        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
-        RoundedButton cancel = new RoundedButton("Cancel", BTN, TEXT, BTN_HOVER);
-        cancel.addActionListener(e -> dialog.dispose());
-        RoundedButton create = new RoundedButton("Create Instance", GREEN, Color.WHITE, GREEN_HOVER);
-        create.addActionListener(e -> {
-            String name = nameField.getText().trim();
-            if (name.isEmpty()) name = "New World";
-            Instance inst = createInstance(name, INSTANCE_VANILLA);
-            if (inst != null) {
-                dialog.dispose();
-                refreshInstanceBox(inst);
-                setStatus("Created instance " + inst.name + " (Vanilla, no mods)");
-            } else {
-                JOptionPane.showMessageDialog(dialog, "Could not create the instance folder.");
-            }
-        });
-        buttons.add(cancel);
-        buttons.add(create);
-
-        content.add(nameLabel);
-        content.add(Box.createVerticalStrut(6));
-        content.add(nameField);
-        content.add(Box.createVerticalStrut(12));
-        content.add(typeLabel);
-        content.add(Box.createVerticalStrut(6));
-        content.add(typeBox);
-        content.add(Box.createVerticalStrut(10));
-        JLabel note = new JLabel("Vanilla instances load no mods.");
-        note.setFont(uiFont(Font.PLAIN, 12));
-        note.setForeground(MUTED);
-        note.setAlignmentX(Component.LEFT_ALIGNMENT);
-        content.add(note);
-        content.add(Box.createVerticalStrut(14));
-        content.add(buttons);
-
-        dialog.setContentPane(content);
-        dialog.pack();
-        dialog.setLocationRelativeTo(frame);
-        dialog.setVisible(true);
-    }
-
     private void settingsDialog() {
         JDialog dialog = new JDialog(frame, "Settings", true);
         dialog.setResizable(false);
@@ -1216,8 +1085,7 @@ public class LauncherMain {
         content.add(title);
         content.add(Box.createVerticalStrut(10));
         content.add(infoLabel("Data folder: " + BASE));
-        content.add(infoLabel("Instances folder: " + INSTANCES));
-        content.add(infoLabel("Versions folder: " + VERSIONS));
+        content.add(infoLabel("Game folder: " + VERSIONS));
         content.add(infoLabel("Release source: github.com/" + repo() + " (public, no token needed)"));
         content.add(Box.createVerticalStrut(14));
 
@@ -1251,120 +1119,6 @@ public class LauncherMain {
         l.setAlignmentX(Component.LEFT_ALIGNMENT);
         l.setBorder(new EmptyBorder(2, 0, 2, 0));
         return l;
-    }
-
-    // ----------------------------------------------------------- Instances
-
-    private static final class Instance {
-        final String id;
-        final Path dir;
-        final String name;
-        final String type;
-        String version;
-
-        Instance(String id, Path dir, String name, String type, String version) {
-            this.id = id;
-            this.dir = dir;
-            this.name = name;
-            this.type = type;
-            this.version = version;
-        }
-
-        @Override
-        public String toString() {
-            String kind = INSTANCE_VANILLA.equals(type) ? "Vanilla \u2014 no mods" : type;
-            return name + "  \u2022  " + kind;
-        }
-    }
-
-    private void loadInstances() {
-        instances.clear();
-        if (Files.isDirectory(INSTANCES)) {
-            try (Stream<Path> dirs = Files.list(INSTANCES)) {
-                dirs.filter(Files::isDirectory).sorted().forEach(dir -> {
-                    Instance inst = readInstance(dir);
-                    if (inst != null) instances.add(inst);
-                });
-            } catch (IOException ignored) {
-            }
-        }
-        if (instances.isEmpty()) {
-            Instance fresh = createInstance("Vanilla", INSTANCE_VANILLA);
-            if (fresh != null) instances.add(fresh);
-        }
-        String last = loadConfig().getProperty("lastInstance", "");
-        selected = instances.stream().filter(i -> i.id.equals(last)).findFirst()
-                .orElse(instances.get(0));
-    }
-
-    private Instance readInstance(Path dir) {
-        Properties p = new Properties();
-        Path file = dir.resolve("instance.properties");
-        if (Files.exists(file)) {
-            try (var in = Files.newInputStream(file)) {
-                p.load(in);
-            } catch (IOException ignored) {
-            }
-        }
-        Instance inst = new Instance(
-                dir.getFileName().toString(),
-                dir,
-                p.getProperty("name", dir.getFileName().toString()),
-                p.getProperty("type", INSTANCE_VANILLA),
-                p.getProperty("version", ""));
-        if (inst.version.isEmpty()) inst.version = null;
-        return inst;
-    }
-
-    private Instance createInstance(String displayName, String type) {
-        String baseId = displayName.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
-        if (baseId.isEmpty()) baseId = "instance";
-        String id = baseId;
-        int n = 2;
-        while (Files.exists(INSTANCES.resolve(id))) {
-            id = baseId + "-" + n++;
-        }
-        Path dir = INSTANCES.resolve(id);
-        try {
-            Files.createDirectories(dir);
-            if (INSTANCE_VANILLA.equals(type)) {
-                Files.createDirectories(dir.resolve("saves"));
-            } else {
-                Files.createDirectories(dir.resolve("mods"));
-            }
-            Instance inst = new Instance(id, dir, displayName, type, null);
-            saveInstance(inst);
-            return inst;
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    private void saveInstance(Instance inst) {
-        Properties p = new Properties();
-        p.setProperty("name", inst.name);
-        p.setProperty("type", inst.type);
-        p.setProperty("version", inst.version == null ? "" : inst.version);
-        try {
-            Files.createDirectories(inst.dir);
-            try (var out = Files.newOutputStream(inst.dir.resolve("instance.properties"))) {
-                p.store(out, "NebulaRPG instance");
-            }
-        } catch (IOException ignored) {
-        }
-    }
-
-    private void refreshInstanceBox(Instance select) {
-        ActionListener[] listeners = instanceBox.getActionListeners();
-        for (ActionListener l : listeners) instanceBox.removeActionListener(l);
-        DefaultComboBoxModel<Instance> model = new DefaultComboBoxModel<>();
-        for (Instance i : instances) model.addElement(i);
-        instanceBox.setModel(model);
-        selected = select;
-        instanceBox.setSelectedItem(select);
-        for (ActionListener l : listeners) instanceBox.addActionListener(l);
-        saveLastInstance(select.id);
-        refresh();
     }
 
     // -------------------------------------------------------------- GitHub
@@ -1442,9 +1196,55 @@ public class LauncherMain {
         return Files.exists(jar) ? jar : null;
     }
 
-    private String installedTagFor(Instance inst) {
-        if (inst == null || inst.version == null) return null;
-        return jarFor(inst.version) != null ? inst.version : null;
+    /** Tag of the newest game version on disk, or null when no game is installed. */
+    private String installedTag() {
+        if (!Files.isDirectory(VERSIONS)) return null;
+        String newest = null;
+        long newestTime = -1;
+        try (Stream<Path> dirs = Files.list(VERSIONS)) {
+            for (Path dir : dirs.filter(Files::isDirectory).toList()) {
+                String tag = dir.getFileName().toString();
+                Path jar = jarFor(tag);
+                if (jar == null) continue;
+                long time = Files.getLastModifiedTime(jar).toMillis();
+                if (time > newestTime) {
+                    newestTime = time;
+                    newest = tag;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return newest;
+    }
+
+    /** At startup: drops every older game version except the newest one. */
+    private void pruneOldVersions() {
+        String keep = installedTag();
+        if (keep != null) removeOtherVersions(keep);
+    }
+
+    /** Deletes everything in the versions folder except keepTag, so old updates are not kept. */
+    private void removeOtherVersions(String keepTag) {
+        if (!Files.isDirectory(VERSIONS)) return;
+        try (Stream<Path> entries = Files.list(VERSIONS)) {
+            for (Path entry : entries.toList()) {
+                if (entry.getFileName().toString().equals(keepTag)) continue;
+                deleteRecursively(entry);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void deleteRecursively(Path path) {
+        try (Stream<Path> walk = Files.walk(path)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        }
     }
 
     private Properties loadConfig() {
@@ -1459,24 +1259,33 @@ public class LauncherMain {
         return props;
     }
 
-    private void saveLastInstance(String id) {
-        Properties props = loadConfig();
-        props.setProperty("lastInstance", id);
-        try {
-            Files.createDirectories(BASE);
-            try (var out = Files.newOutputStream(CONFIG)) {
-                props.store(out, "NebulaRPG launcher settings");
-            }
-        } catch (IOException ignored) {
-        }
-    }
-
     private String repo() {
         return loadConfig().getProperty("repo", DEFAULT_REPO);
     }
 
     private static Font uiFont(int style, int size) {
         return new Font("Segoe UI", style, size);
+    }
+
+    /** Loads the NebulaRPG logo from resources and scales it smoothly. Falls back to the drawn icon. */
+    private static BufferedImage loadLogo(int size) {
+        try (InputStream in = LauncherMain.class.getResourceAsStream("/icons/nebulapg.png")) {
+            if (in != null) {
+                BufferedImage src = ImageIO.read(in);
+                if (src != null) {
+                    BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                    Graphics2D g = out.createGraphics();
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.drawImage(src, 0, 0, size, size, null);
+                    g.dispose();
+                    return out;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return drawLogo(size);
     }
 
     private static BufferedImage drawLogo(int size) {
@@ -1749,17 +1558,20 @@ public class LauncherMain {
             g2.setPaint(shade);
             g2.fillRect(0, h - 90, w, 90);
 
+            // Logo next to the title
+            g2.drawImage(loadLogo(64), 23, h - 88, null);
+
             // Title
             g2.setFont(new Font("Segoe UI", Font.BOLD, 40));
             String title = "NEBULARPG";
             g2.setColor(new Color(0x0b0d11));
-            g2.drawString(title, 25, h - 44);
+            g2.drawString(title, 103, h - 44);
             g2.setColor(Color.WHITE);
-            g2.drawString(title, 23, h - 46);
+            g2.drawString(title, 101, h - 46);
 
             g2.setFont(new Font("Segoe UI", Font.PLAIN, 15));
             g2.setColor(new Color(0xf0e6d2));
-            g2.drawString("A voxel sandbox adventure", 25, h - 20);
+            g2.drawString("A voxel sandbox adventure", 103, h - 20);
             g2.dispose();
         }
 

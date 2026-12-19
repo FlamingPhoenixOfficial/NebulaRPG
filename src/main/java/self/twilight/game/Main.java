@@ -17,7 +17,8 @@ import static org.lwjgl.opengl.GL13.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
 
 public class Main implements GameUi.Host {
-    private static final String VERSION = Main.class.getPackage().getImplementationVersion() == null
+    /** Game client version. A server with another version refuses the client. */
+    public static final String VERSION = Main.class.getPackage().getImplementationVersion() == null
             ? "dev" : Main.class.getPackage().getImplementationVersion();
 
     private long window;
@@ -65,8 +66,34 @@ public class Main implements GameUi.Host {
             runStatsTest();
             return;
         }
+        if (args.length == 3 && args[0].equals("--check-server")) {
+            runServerVersionCheck(args[1], args[2]);
+            return;
+        }
         boolean selfTest = args.length > 0 && args[0].equals("--selftest");
         new Main(selfTest).run();
+    }
+
+    /** Connects to a server, checks its version and prints a clear message when they differ. */
+    private static void runServerVersionCheck(String host, String portText) {
+        int port;
+        try {
+            port = Integer.parseInt(portText);
+        } catch (NumberFormatException e) {
+            System.out.println("SERVER_CHECK_FAILED Bad port: " + portText);
+            System.exit(1);
+            return;
+        }
+        try {
+            String serverVersion = ServerVersion.checkServer(host, port, VERSION, 5000);
+            System.out.println("SERVER_VERSION_OK client=" + VERSION + " server=" + serverVersion);
+        } catch (ServerVersion.MismatchException e) {
+            System.out.println("SERVER_VERSION_MISMATCH " + e.playerMessage());
+            System.exit(1);
+        } catch (Exception e) {
+            System.out.println("SERVER_CHECK_FAILED " + e.getMessage());
+            System.exit(1);
+        }
     }
 
     private static void runStatsTest() {

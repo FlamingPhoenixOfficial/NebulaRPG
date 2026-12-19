@@ -41,3 +41,8 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+
+### NebulaRPG server (private, not released yet) ###
+/src/main/java/self/twilight/server/
+/server.gradle.kts
+/server-data/

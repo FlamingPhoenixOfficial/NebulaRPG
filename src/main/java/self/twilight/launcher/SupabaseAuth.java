@@ -406,12 +406,67 @@ public final class SupabaseAuth {
         return null;
     }
 
-    /** Reads a top-level-ish string value for key from flat JSON. Good enough for our known shapes. */
+    /**
+     * Reads a string value for key from flat JSON. Good enough for our known shapes.
+     * Scans by hand instead of a regex: a regex over a long value such as an access token
+     * can overflow the stack of a background thread.
+     */
     private static String jsonString(String json, String key) {
         if (json == null) return null;
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
-        if (!m.find()) return null;
-        return unescape(m.group(1));
+        String needle = "\"" + key + "\"";
+        int from = 0;
+        while (true) {
+            int i = json.indexOf(needle, from);
+            if (i < 0) return null;
+            from = i + needle.length();
+            int p = skipWhitespace(json, from);
+            if (p >= json.length() || json.charAt(p) != ':') continue; // key used as a value
+            p = skipWhitespace(json, p + 1);
+            if (p >= json.length() || json.charAt(p) != '"') continue; // value is not a string
+            StringBuilder b = new StringBuilder();
+            for (int j = p + 1; j < json.length(); j++) {
+                char c = json.charAt(j);
+                if (c == '"') return b.toString();
+                if (c != '\\') {
+                    b.append(c);
+                    continue;
+                }
+                if (j + 1 >= json.length()) return null;
+                char n = json.charAt(++j);
+                switch (n) {
+                    case '"' -> b.append('"');
+                    case '\\' -> b.append('\\');
+                    case '/' -> b.append('/');
+                    case 'b' -> b.append('\b');
+                    case 'f' -> b.append('\f');
+                    case 'n' -> b.append('\n');
+                    case 'r' -> b.append('\r');
+                    case 't' -> b.append('\t');
+                    case 'u' -> {
+                        if (j + 4 >= json.length()) return null;
+                        try {
+                            b.append((char) Integer.parseInt(json.substring(j + 1, j + 5), 16));
+                            j += 4;
+                        } catch (NumberFormatException e) {
+                            return null;
+                        }
+                    }
+                    default -> {
+                        return null;
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    private static int skipWhitespace(String s, int i) {
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') i++;
+            else break;
+        }
+        return i;
     }
 
     private static Long jsonLong(String json, String key) {
@@ -450,41 +505,5 @@ public final class SupabaseAuth {
             }
         }
         return null;
-    }
-
-    private static String unescape(String s) {
-        StringBuilder b = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c != '\\' || i + 1 >= s.length()) {
-                b.append(c);
-                continue;
-            }
-            char n = s.charAt(++i);
-            switch (n) {
-                case '"' -> b.append('"');
-                case '\\' -> b.append('\\');
-                case '/' -> b.append('/');
-                case 'b' -> b.append('\b');
-                case 'f' -> b.append('\f');
-                case 'n' -> b.append('\n');
-                case 'r' -> b.append('\r');
-                case 't' -> b.append('\t');
-                case 'u' -> {
-                    if (i + 4 < s.length()) {
-                        try {
-                            b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
-                            i += 4;
-                        } catch (NumberFormatException e) {
-                            b.append(n);
-                        }
-                    } else {
-                        b.append(n);
-                    }
-                }
-                default -> b.append(n);
-            }
-        }
-        return b.toString();
     }
 }

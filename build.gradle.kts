@@ -1,10 +1,11 @@
 plugins {
     java
     application
+    id("edu.sc.seis.launch4j") version "4.0.0"
 }
 
 group = "self.twilight"
-version = providers.gradleProperty("version").getOrElse("0.0.1")
+version = providers.gradleProperty("version").getOrElse("0.0.1A")
 
 repositories {
     mavenCentral()
@@ -66,7 +67,7 @@ fun registerFatJar(name: String, baseName: String, mainClass: String, includeDep
         }
         from(sourceSets.main.get().output)
         if (!includeDependencies) {
-            include("self/twilight/launcher/**")
+            include("self/twilight/launcher/**", "icons/**")
         }
         if (includeDependencies) {
             from({
@@ -79,3 +80,37 @@ fun registerFatJar(name: String, baseName: String, mainClass: String, includeDep
 
 registerFatJar("gameJar", "NebulaRPG", "self.twilight.game.Main", true)
 registerFatJar("launcherJar", "NebulaRPGLauncher", "self.twilight.launcher.LauncherMain", false)
+
+// Windows file versions must be numeric (x.x.x.x). The alpha tag goes into the text version.
+val exeFileVersion = run {
+    val parts = Regex("\\d+").findAll(project.version.toString()).map { it.value.toIntOrNull() ?: 0 }
+        .take(4).toMutableList()
+    while (parts.size < 4) parts.add(0)
+    parts.joinToString(".")
+}
+
+// Windows launcher: wraps the launcher jar in one .exe. It uses Java 25 from PATH or the registry.
+launch4j {
+    mainClassName = "self.twilight.launcher.LauncherMain"
+    jarFiles.set(tasks.named("launcherJar").map { it.outputs.files })
+    // The launcher jar is wrapped inside the exe, so no extra libraries are needed next to it.
+    copyConfigurable.set(emptyList<Any>())
+    outfile = "NebulaRPGLauncher-${project.version}.exe"
+    icon = "${projectDir}/src/main/resources/icons/nebulapg.ico"
+    headerType = "gui"
+    internalName = "NebulaRPGLauncher"
+    productName = "NebulaRPG Launcher"
+    fileDescription = "NebulaRPG Launcher"
+    companyName = "FlamingPhoenixOfficial"
+    copyright = "Copyright (c) 2026 FlamingPhoenixOfficial"
+    version = exeFileVersion
+    textVersion = project.version.toString()
+    requires64Bit = true
+    jreMinVersion = "25"
+    downloadUrl = "https://adoptium.net/"
+}
+
+// Optional local file. It is present only on machines that host the private server software.
+if (file("server.gradle.kts").exists()) {
+    apply(from = "server.gradle.kts")
+}

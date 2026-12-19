@@ -25,7 +25,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           chmod +x gradlew
-          ./gradlew --no-daemon gameJar launcherJar -Pversion="$VERSION"
+          ./gradlew --no-daemon gameJar createExe -Pversion="$VERSION"
 
       - name: Create GitHub release
         env:
@@ -34,6 +34,6 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
             "build/libs/NebulaRPG-$VERSION.jar" \
-            "build/libs/NebulaRPGLauncher-$VERSION.jar" \
+            "build/launch4j/NebulaRPGLauncher-$VERSION.exe" \
             --title "NebulaRPG $GITHUB_REF_NAME" \
             --generate-notes
