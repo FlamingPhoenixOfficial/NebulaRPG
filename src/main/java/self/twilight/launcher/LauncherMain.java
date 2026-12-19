@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -599,10 +600,20 @@ public class LauncherMain {
         content.add(infoLabel("User ID: " + current.userId));
         content.add(Box.createVerticalStrut(16));
 
+        JLabel deleteMsg = new JLabel(" ");
+        deleteMsg.setFont(uiFont(Font.PLAIN, 12));
+        deleteMsg.setForeground(new Color(0xf5b84a));
+        deleteMsg.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(deleteMsg);
+        content.add(Box.createVerticalStrut(6));
+
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
         buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        RoundedButton delete = new RoundedButton("Delete account", new Color(0x3a2226), new Color(0xff9a90), new Color(0x4c2b30));
         RoundedButton signOut = new RoundedButton("Sign out", BTN, TEXT, BTN_HOVER);
+        RoundedButton close = new RoundedButton("Close", GREEN, Color.WHITE, GREEN_HOVER);
+
         signOut.addActionListener(e -> {
             signOut.setEnabled(false);
             Thread t = new Thread(() -> {
@@ -618,14 +629,60 @@ public class LauncherMain {
             t.setDaemon(true);
             t.start();
         });
-        RoundedButton close = new RoundedButton("Close", GREEN, Color.WHITE, GREEN_HOVER);
+
+        delete.addActionListener(e -> {
+            int choice = JOptionPane.showConfirmDialog(dialog,
+                    "This permanently deletes your NebulaRPG account and all its data.\n"
+                            + "This cannot be undone. Delete your account?",
+                    "Delete account", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (choice != JOptionPane.YES_OPTION) return;
+            delete.setEnabled(false);
+            signOut.setEnabled(false);
+            close.setEnabled(false);
+            deleteMsg.setForeground(MUTED);
+            deleteMsg.setText("Deleting account...");
+            Thread t = new Thread(() -> {
+                try {
+                    auth.deleteAccount(current);
+                    auth.clearStoredSession();
+                    SwingUtilities.invokeLater(() -> {
+                        session = null;
+                        dialog.dispose();
+                        setStatus("Account deleted");
+                        refresh();
+                    });
+                } catch (SupabaseAuth.AuthException ex) {
+                    String msg = ex.getMessage() == null ? "" : ex.getMessage();
+                    if (msg.contains("Account service error (401)") || msg.toLowerCase(Locale.ROOT).contains("jwt")) {
+                        msg = "Your session expired. Sign out and sign in again, then delete your account.";
+                    }
+                    showDeleteError(deleteMsg, msg, delete, signOut, close);
+                } catch (Exception ex) {
+                    showDeleteError(deleteMsg, "Something went wrong. Please try again.", delete, signOut, close);
+                }
+            }, "delete-account");
+            t.setDaemon(true);
+            t.start();
+        });
+
         close.addActionListener(e -> dialog.dispose());
+        buttons.add(delete);
         buttons.add(signOut);
         buttons.add(close);
         content.add(buttons);
 
         dialog.setContentPane(content);
         dialog.pack();
+    }
+
+    private void showDeleteError(JLabel msgLabel, String msg, RoundedButton delete, RoundedButton signOut, RoundedButton close) {
+        SwingUtilities.invokeLater(() -> {
+            msgLabel.setForeground(new Color(0xf5b84a));
+            msgLabel.setText("<html>" + escapeHtml(msg) + "</html>");
+            delete.setEnabled(true);
+            signOut.setEnabled(true);
+            close.setEnabled(true);
+        });
     }
 
     private void showAuthDialog(JDialog dialog) {

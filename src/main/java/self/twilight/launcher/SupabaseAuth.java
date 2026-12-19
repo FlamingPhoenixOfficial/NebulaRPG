@@ -118,6 +118,37 @@ public final class SupabaseAuth {
         checkError(res, false);
     }
 
+    /**
+     * Permanently deletes the signed-in user's own account through the secure database function
+     * public.delete_my_account(). The function takes no user ID: it always uses the account
+     * proven by the access token, so a user can only delete themselves. If the access token has
+     * expired, the session is refreshed once and the call is retried.
+     */
+    public void deleteAccount(Session session) throws AuthException {
+        if (session == null || session.accessToken == null) {
+            throw new AuthException("Please sign in again before deleting your account.");
+        }
+        HttpResponse<String> res = deleteRequest(session.accessToken);
+        if (res.statusCode() == 401 && session.refreshToken != null) {
+            Session fresh = refresh(session.refreshToken, session.email);
+            res = deleteRequest(fresh.accessToken);
+        }
+        checkError(res, false);
+    }
+
+    private HttpResponse<String> deleteRequest(String accessToken) throws AuthException {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(SUPABASE_URL + "/rest/v1/rpc/delete_my_account"))
+                .timeout(Duration.ofSeconds(20))
+                .header("apikey", PUBLISHABLE_KEY)
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("User-Agent", "NebulaRPGLauncher")
+                .POST(HttpRequest.BodyPublishers.ofString("{}", StandardCharsets.UTF_8))
+                .build();
+        return send(req);
+    }
+
     /** Best-effort revoke. Local sign out always happens even if the network call fails. */
     public void signOut(Session session) {
         if (session == null) return;
