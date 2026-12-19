@@ -193,6 +193,24 @@ public final class SupabaseAuth {
         return credits == null ? 0 : credits;
     }
 
+    /** Reads the role from the account's own profile row for the given access token. */
+    public String fetchRole(String accessToken, String userId) throws AuthException {
+        if (accessToken == null || accessToken.isBlank() || userId == null || userId.isBlank()) return null;
+        String uid = urlEncode(userId);
+        HttpRequest req = HttpRequest.newBuilder(URI.create(SUPABASE_URL + "/rest/v1/profiles?id=eq."
+                        + uid + "&select=role"))
+                .timeout(Duration.ofSeconds(15))
+                .header("apikey", PUBLISHABLE_KEY)
+                .header("Authorization", "Bearer " + accessToken)
+                .header("Accept", "application/json")
+                .header("User-Agent", "NebulaRPG")
+                .GET()
+                .build();
+        HttpResponse<String> res = send(req);
+        if (res.statusCode() != 200) return null;
+        return jsonString(res.body(), "role");
+    }
+
     /** Best-effort revoke. Local sign out always happens even if the network call fails. */
     public void signOut(Session session) {
         if (session == null) return;

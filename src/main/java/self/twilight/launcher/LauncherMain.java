@@ -996,6 +996,11 @@ public class LauncherMain {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(BASE.toFile());
             pb.inheritIO();
+            // Let the game check the signed-in account's role for admin-only options.
+            if (session != null && session.accessToken != null && session.userId != null) {
+                pb.environment().put("NEBULAPG_ACCESS_TOKEN", session.accessToken);
+                pb.environment().put("NEBULAPG_USER_ID", session.userId);
+            }
             pb.start();
         } catch (IOException e) {
             setStatus("Could not start game: " + e.getMessage());

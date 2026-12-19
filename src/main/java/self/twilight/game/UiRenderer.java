@@ -2,11 +2,13 @@ package self.twilight.game;
 
 import org.lwjgl.BufferUtils;
 
+import javax.imageio.ImageIO;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 
@@ -98,7 +100,11 @@ public class UiRenderer {
     private float logicalW = 1280f;
     private float logicalH = 720f;
     private FloatBuffer buffer = BufferUtils.createFloatBuffer(4096 * FLOATS_PER_VERTEX);
+    private final FloatBuffer backdropBuffer = BufferUtils.createFloatBuffer(6 * FLOATS_PER_VERTEX);
     private int vertexCount = 0;
+    private int menuBackground;
+    private int menuBackgroundW;
+    private int menuBackgroundH;
 
     public UiRenderer() {
         program = createProgram();
@@ -119,6 +125,99 @@ public class UiRenderer {
         glBindVertexArray(0);
 
         ensureScale(1f);
+        loadMenuBackground("/backgrounds/main_menu.png");
+    }
+
+    private void loadMenuBackground(String resource) {
+        try (InputStream in = UiRenderer.class.getResourceAsStream(resource)) {
+            if (in == null) return;
+            BufferedImage img = ImageIO.read(in);
+            if (img == null) return;
+            int w = img.getWidth();
+            int h = img.getHeight();
+            ByteBuffer pixels = BufferUtils.createByteBuffer(w * h * 4);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int argb = img.getRGB(x, y);
+                    pixels.put((byte) ((argb >> 16) & 0xFF));
+                    pixels.put((byte) ((argb >> 8) & 0xFF));
+                    pixels.put((byte) (argb & 0xFF));
+                    pixels.put((byte) ((argb >>> 24) & 0xFF));
+                }
+            }
+            pixels.flip();
+            int id = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, id);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            menuBackground = id;
+            menuBackgroundW = w;
+            menuBackgroundH = h;
+        } catch (Exception e) {
+            menuBackground = 0;
+        }
+    }
+
+    public boolean hasMenuBackground() {
+        return menuBackground != 0;
+    }
+
+    /**
+     * Draws the main menu backdrop as a cover-fit painted scene with slow drift
+     * and a small mouse parallax. Call before begin().
+     */
+    public void drawMenuBackdrop(double time, float lw, float lh, float mouseX, float mouseY) {
+        if (menuBackground == 0) return;
+        float imgAspect = menuBackgroundW / (float) menuBackgroundH;
+        float screenAspect = lw / Math.max(1f, lh);
+        float baseW;
+        float baseH;
+        if (imgAspect > screenAspect) {
+            baseH = lh;
+            baseW = lh * imgAspect;
+        } else {
+            baseW = lw;
+            baseH = lw / imgAspect;
+        }
+        float zoom = 1.09f + 0.012f * (float) Math.sin(time * 0.05);
+        float w = baseW * zoom;
+        float h = baseH * zoom;
+        float mx = mouseX / Math.max(1f, lw) - 0.5f;
+        float my = mouseY / Math.max(1f, lh) - 0.5f;
+        float driftX = (float) (Math.sin(time * 0.08) * 10.0 + Math.sin(time * 0.031) * 6.0);
+        float driftY = (float) (Math.sin(time * 0.057) * 5.0 + Math.cos(time * 0.023) * 3.0);
+        float x = (lw - w) * 0.5f + driftX - mx * 16f;
+        float y = (lh - h) * 0.5f + driftY - my * 10f;
+        drawBackdropTexture(x, y, w, h, lw, lh);
+    }
+
+    private void drawBackdropTexture(float x, float y, float w, float h, float lw, float lh) {
+        float[] v = {
+                x, y, 0f, 0f, 1f, 1f, 1f, 1f,
+                x + w, y, 1f, 0f, 1f, 1f, 1f, 1f,
+                x + w, y + h, 1f, 1f, 1f, 1f, 1f, 1f,
+                x, y, 0f, 0f, 1f, 1f, 1f, 1f,
+                x + w, y + h, 1f, 1f, 1f, 1f, 1f, 1f,
+                x, y + h, 0f, 1f, 1f, 1f, 1f, 1f
+        };
+        backdropBuffer.clear();
+        backdropBuffer.put(v);
+        backdropBuffer.flip();
+        glUseProgram(program);
+        glUniform2f(uHalfLoc, lw * 0.5f, lh * 0.5f);
+        glUniform1i(uTexLoc, 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, menuBackground);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, backdropBuffer, GL_STREAM_DRAW);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
     }
 
     private static int createProgram() {
@@ -351,6 +450,45 @@ public class UiRenderer {
     public void triangle(float x1, float y1, float x2, float y2, float x3, float y3,
                          float r, float g, float b, float a) {
         solidTri(x1, y1, x2, y2, x3, y3, r, g, b, a);
+    }
+
+    private void gradientQuad(float x, float y, float w, float h,
+                              float rt, float gt, float bt, float at,
+                              float rb, float gb, float bb, float ab) {
+        ensure(6);
+        vertex(x, y, whiteU, whiteV, rt, gt, bt, at);
+        vertex(x + w, y, whiteU, whiteV, rt, gt, bt, at);
+        vertex(x + w, y + h, whiteU, whiteV, rb, gb, bb, ab);
+        vertex(x, y, whiteU, whiteV, rt, gt, bt, at);
+        vertex(x + w, y + h, whiteU, whiteV, rb, gb, bb, ab);
+        vertex(x, y + h, whiteU, whiteV, rb, gb, bb, ab);
+    }
+
+    private static float lerp(float a, float b, float t) {
+        return a + (b - a) * t;
+    }
+
+    /** Rounded rectangle with a smooth vertical gradient from the top colour to the bottom colour. */
+    public void roundedRectGradient(float x, float y, float w, float h, float radius,
+                                    float rt, float gt, float bt, float at,
+                                    float rb, float gb, float bb, float ab) {
+        if (w <= 0f || h <= 0f) return;
+        float rad = Math.min(radius, Math.min(w, h) * 0.5f);
+        if (rad <= 0.5f) {
+            gradientQuad(x, y, w, h, rt, gt, bt, at, rb, gb, bb, ab);
+            return;
+        }
+        gradientQuad(x + rad, y, w - rad * 2f, h, rt, gt, bt, at, rb, gb, bb, ab);
+        float tA = rad / h;
+        float tB = (h - rad) / h;
+        float rA = lerp(rt, rb, tA), gA = lerp(gt, gb, tA), bA = lerp(bt, bb, tA), aA = lerp(at, ab, tA);
+        float rB = lerp(rt, rb, tB), gB = lerp(gt, gb, tB), bB = lerp(bt, bb, tB), aB = lerp(at, ab, tB);
+        gradientQuad(x, y + rad, rad, h - rad * 2f, rA, gA, bA, aA, rB, gB, bB, aB);
+        gradientQuad(x + w - rad, y + rad, rad, h - rad * 2f, rA, gA, bA, aA, rB, gB, bB, aB);
+        arcCorner(x + rad, y + rad, rad, 180f, 270f, rt, gt, bt, at);
+        arcCorner(x + w - rad, y + rad, rad, 270f, 360f, rt, gt, bt, at);
+        arcCorner(x + w - rad, y + h - rad, rad, 0f, 90f, rb, gb, bb, ab);
+        arcCorner(x + rad, y + h - rad, rad, 90f, 180f, rb, gb, bb, ab);
     }
 
     public void roundedRect(float x, float y, float w, float h, float radius, float r, float g, float b, float a) {

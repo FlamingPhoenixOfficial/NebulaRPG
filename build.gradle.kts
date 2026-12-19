@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "self.twilight"
-version = providers.gradleProperty("version").getOrElse("0.0.1A")
+version = providers.gradleProperty("version").getOrElse("0.0.3A")
 
 repositories {
     mavenCentral()

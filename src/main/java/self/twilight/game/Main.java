@@ -198,6 +198,9 @@ public class Main implements GameUi.Host {
             if (action != GLFW_PRESS) return;
             if (ui != null) ui.handleKey(key);
         });
+        glfwSetCharCallback(window, (win, codepoint) -> {
+            if (ui != null) ui.handleChar(codepoint);
+        });
         glfwSetMouseButtonCallback(window, (win, button, action, mods) -> {
             if (ui == null) return;
             if (action == GLFW_PRESS) {
@@ -269,7 +272,10 @@ public class Main implements GameUi.Host {
             lastTime = now;
 
             applyScreenChangeIfNeeded();
-            if (ui.screen() == GameUi.Screen.PLAYING) updatePlaying(dt);
+            if (ui.screen() == GameUi.Screen.PLAYING) {
+                updatePlaying(dt);
+            }
+            ui.pollConnection();
 
             render(now);
             glfwSwapBuffers(window);
@@ -279,6 +285,7 @@ public class Main implements GameUi.Host {
     }
 
     private void cleanup() {
+        if (ui != null) ui.shutdown();
         if (settings != null) settings.save();
         if (stats != null) stats.close();
         if (sound != null) sound.close();
@@ -450,30 +457,41 @@ public class Main implements GameUi.Host {
         glClearColor(0.55f, 0.75f, 0.95f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        glEnable(GL_DEPTH_TEST);
-        glEnable(GL_CULL_FACE);
-        glCullFace(GL_BACK);
-        drawWorld(now, ui.screen() == GameUi.Screen.MAIN_MENU || ui.isPanorama());
-
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
         uiRenderer.ensureScale(height / 720f);
         float scale = uiRenderer.scale();
         float lw = width / scale;
         float lh = height / scale;
+
+        double[] cx = new double[1], cy = new double[1];
+        glfwGetCursorPos(window, cx, cy);
+        float ratioX = winWidth > 0 ? width / (float) winWidth : 1f;
+        float ratioY = winHeight > 0 ? height / (float) winHeight : 1f;
+        float mx = (float) (cx[0] * ratioX) / scale;
+        float my = (float) (cy[0] * ratioY) / scale;
+
+        boolean menuScene = ui.screen() == GameUi.Screen.MAIN_MENU || ui.isPanorama();
+        if (menuScene && uiRenderer.hasMenuBackground()) {
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            uiRenderer.drawMenuBackdrop(now, lw, lh, mx, my);
+        } else {
+            glEnable(GL_DEPTH_TEST);
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            drawWorld(now, menuScene);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        }
+
         uiRenderer.begin(lw, lh);
+        ui.setTime(now);
 
         if (debugOverlay && stats != null) ui.drawDebug(stats, player);
         if (ui.screen() != GameUi.Screen.PLAYING) {
-            double[] cx = new double[1], cy = new double[1];
-            glfwGetCursorPos(window, cx, cy);
-            float ratioX = winWidth > 0 ? width / (float) winWidth : 1f;
-            float ratioY = winHeight > 0 ? height / (float) winHeight : 1f;
-            float mx = (float) (cx[0] * ratioX) / scale;
-            float my = (float) (cy[0] * ratioY) / scale;
             boolean leftDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
             ui.draw(lw, lh, mx, my, leftDown, uiLeftPresses, uiLeftReleases, stats);
             uiLeftPresses = 0;
