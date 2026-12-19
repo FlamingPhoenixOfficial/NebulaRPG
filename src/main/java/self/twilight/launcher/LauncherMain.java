@@ -1,7 +1,13 @@
 package self.twilight.launcher;
 
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.ActionListener;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -12,7 +18,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
 import java.util.regex.Matcher;
@@ -20,190 +25,707 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public class LauncherMain {
-    private static final String VERSION = LauncherMain.class.getPackage().getImplementationVersion() == null
-            ? "dev" : LauncherMain.class.getPackage().getImplementationVersion();
     private static final String DEFAULT_REPO = "FlamingPhoenixOfficial/NotMineCraft";
+    private static final String INSTANCE_VANILLA = "vanilla";
 
     private static final Path BASE = Path.of(System.getProperty("user.home"), ".notminecraft");
     private static final Path CONFIG = BASE.resolve("launcher.properties");
     private static final Path VERSIONS = BASE.resolve("versions");
+    private static final Path INSTANCES = BASE.resolve("instances");
+
+    // Theme
+    static final Color BG = new Color(0x14171d);
+    static final Color BAR = new Color(0x181b22);
+    static final Color CARD = new Color(0x1c2028);
+    static final Color BORDER = new Color(0x2d323d);
+    static final Color TEXT = new Color(0xe8eaee);
+    static final Color MUTED = new Color(0x8b919c);
+    static final Color GREEN = new Color(0x23a55a);
+    static final Color GREEN_HOVER = new Color(0x2bbd6b);
+    static final Color BTN = new Color(0x262b34);
+    static final Color BTN_HOVER = new Color(0x323945);
+    static final Color AMBER_BG = new Color(0xf5b84a, true);
+    static final Color AMBER_FG = new Color(0xf5b84a);
+    static final Color GREEN_FG = new Color(0x4ade80);
+    static final Color GREEN_BG = new Color(0x4ade80, true);
 
     private final HttpClient http = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
     private JFrame frame;
-    private JLabel installedLabel;
-    private JLabel latestLabel;
-    private JLabel statusLabel;
-    private JButton playButton;
+    private JLabel versionPill;
+    private JLabel installedValue;
+    private Pill installedPill;
+    private JLabel latestValue;
+    private Pill latestPill;
+    private JLabel statusLine;
+    private JComboBox<Instance> instanceBox;
     private JButton checkButton;
+    private RoundedButton playButton;
+    private JLabel footerCaption;
+    private JLabel footerDetail;
 
+    private final List<Instance> instances = new ArrayList<>();
+    private Instance selected;
     private String latestTag = null;
-    private String latestDownloadUrl = null;
+    private String latestAssetUrl = null;
+    private boolean busy = false;
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new LauncherMain().show());
     }
 
+    private static String version() {
+        String v = LauncherMain.class.getPackage().getImplementationVersion();
+        return v == null ? "dev" : v;
+    }
+
+    // ------------------------------------------------------------------ UI
+
     private void show() {
         try {
             Files.createDirectories(VERSIONS);
-        } catch (IOException e) {
-            // The UI reports download errors later.
+            Files.createDirectories(INSTANCES);
+        } catch (IOException ignored) {
         }
 
-        frame = new JFrame("NotMineCraft Launcher " + VERSION);
+        loadInstances();
+
+        frame = new JFrame("NotMineCraft Launcher");
+        frame.setUndecorated(true);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(520, 220);
+        frame.setResizable(false);
+
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(BG);
+        root.add(buildTitleBar(), BorderLayout.NORTH);
+
+        JPanel center = new JPanel(new BorderLayout());
+        center.setBackground(BG);
+        center.add(new Banner(), BorderLayout.NORTH);
+        center.add(buildBody(), BorderLayout.CENTER);
+        root.add(center, BorderLayout.CENTER);
+
+        frame.setContentPane(root);
+        frame.pack();
+        frame.setSize(780, 560);
         frame.setLocationRelativeTo(null);
 
-        JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        JPanel glass = new JPanel(new BorderLayout());
+        glass.setBorder(BorderFactory.createLineBorder(BORDER));
+        glass.setOpaque(false);
+        frame.setGlassPane(glass);
+        glass.setVisible(true);
 
-        JPanel info = new JPanel(new GridLayout(0, 1, 4, 4));
-        installedLabel = new JLabel();
-        latestLabel = new JLabel("Latest release: not checked");
-        statusLabel = new JLabel("Ready");
-        info.add(installedLabel);
-        info.add(latestLabel);
-        info.add(statusLabel);
+        frame.setVisible(true);
+        refreshInstanceBox(selected);
+    }
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        checkButton = new JButton("Check for updates");
-        playButton = new JButton("Play");
-        checkButton.addActionListener(e -> checkForUpdates());
-        playButton.addActionListener(e -> {
-            if (latestTag != null) {
-                downloadAndPlay();
-            } else {
-                playInstalled();
+    private JPanel buildTitleBar() {
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setBackground(BAR);
+        bar.setPreferredSize(new Dimension(0, 46));
+        bar.setBorder(new EmptyBorder(0, 14, 0, 8));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        left.setOpaque(false);
+        JLabel icon = new JLabel(new ImageIcon(drawLogo(20)));
+        JLabel title = new JLabel("NotMineCraft Launcher");
+        title.setFont(uiFont(Font.BOLD, 15));
+        title.setForeground(TEXT);
+        versionPill = new JLabel("v" + version());
+        versionPill.setFont(uiFont(Font.BOLD, 11));
+        versionPill.setForeground(new Color(0xc4c9d2));
+        versionPill.setOpaque(true);
+        versionPill.setBackground(new Color(0x2a2f39));
+        versionPill.setBorder(new EmptyBorder(3, 9, 3, 9));
+        left.add(icon);
+        left.add(title);
+        left.add(versionPill);
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 6));
+        right.setOpaque(false);
+        WindowButton min = new WindowButton(false);
+        min.addActionListener(e -> frame.setState(Frame.ICONIFIED));
+        WindowButton close = new WindowButton(true);
+        close.addActionListener(e -> System.exit(0));
+        right.add(min);
+        right.add(close);
+
+        bar.add(left, BorderLayout.WEST);
+        bar.add(right, BorderLayout.EAST);
+
+        MouseAdapter drag = new MouseAdapter() {
+            private Point press;
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                press = e.getLocationOnScreen();
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (press == null) return;
+                Point cur = e.getLocationOnScreen();
+                frame.setLocation(frame.getX() + cur.x - press.x, frame.getY() + cur.y - press.y);
+                press = cur;
+            }
+        };
+        for (Component c : new Component[]{bar, left, title, icon, versionPill}) {
+            c.addMouseListener(drag);
+            c.addMouseMotionListener(drag);
+        }
+        return bar;
+    }
+
+    private JPanel buildBody() {
+        JPanel body = new JPanel();
+        body.setBackground(BG);
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setBorder(new EmptyBorder(14, 18, 14, 18));
+
+        // Status card
+        RoundedPanel status = new RoundedPanel(new GridLayout(0, 1, 0, 8));
+        status.setBorder(new EmptyBorder(12, 14, 12, 14));
+
+        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        row1.setOpaque(false);
+        installedValue = new JLabel("Installed version: none");
+        installedValue.setFont(uiFont(Font.PLAIN, 13));
+        installedValue.setForeground(MUTED);
+        installedPill = new Pill("Not Installed", AMBER_BG, AMBER_FG);
+        JLabel dot = new JLabel("\u2022");
+        dot.setForeground(MUTED);
+        latestValue = new JLabel("Latest release: not checked");
+        latestValue.setFont(uiFont(Font.PLAIN, 13));
+        latestValue.setForeground(MUTED);
+        latestPill = new Pill("Not checked", new Color(0x9aa1ad, true), new Color(0xc4c9d2));
+        row1.add(installedValue);
+        row1.add(installedPill);
+        row1.add(dot);
+        row1.add(latestValue);
+        row1.add(latestPill);
+
+        statusLine = new JLabel("Ready");
+        statusLine.setFont(uiFont(Font.PLAIN, 12));
+        statusLine.setForeground(MUTED);
+
+        status.add(row1);
+        status.add(statusLine);
+        status.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(status);
+        body.add(Box.createVerticalStrut(10));
+
+        // Instance row
+        RoundedPanel instanceRow = new RoundedPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
+        JLabel instLabel = new JLabel("Instance");
+        instLabel.setFont(uiFont(Font.BOLD, 12));
+        instLabel.setForeground(MUTED);
+
+        instanceBox = new JComboBox<>();
+        instanceBox.setPreferredSize(new Dimension(300, 30));
+        instanceBox.setFont(uiFont(Font.PLAIN, 13));
+        instanceBox.setBackground(BTN);
+        instanceBox.setForeground(TEXT);
+        instanceBox.setFocusable(false);
+        instanceBox.setBorder(BorderFactory.createLineBorder(BORDER));
+        instanceBox.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                          boolean isSelected, boolean cellHasFocus) {
+                JLabel l = (JLabel) super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                l.setText(value == null ? "" : value.toString());
+                l.setBorder(new EmptyBorder(4, 8, 4, 8));
+                l.setBackground(isSelected ? BTN_HOVER : BTN);
+                l.setForeground(TEXT);
+                return l;
             }
         });
-        buttons.add(checkButton);
-        buttons.add(playButton);
-
-        panel.add(info, BorderLayout.CENTER);
-        panel.add(buttons, BorderLayout.SOUTH);
-
-        frame.setContentPane(panel);
-        refreshLabels();
-        frame.setVisible(true);
-    }
-
-    private Properties loadConfig() {
-        Properties props = new Properties();
-        if (Files.exists(CONFIG)) {
-            try (var in = Files.newInputStream(CONFIG)) {
-                props.load(in);
-            } catch (IOException e) {
-                // Use defaults.
+        instanceBox.addActionListener(e -> {
+            Instance picked = (Instance) instanceBox.getSelectedItem();
+            if (picked != null && picked != selected) {
+                selected = picked;
+                saveLastInstance(picked.id);
+                refresh();
             }
+        });
+
+        RoundedButton newInstance = new RoundedButton("+ New Instance", BTN, TEXT, BTN_HOVER);
+        newInstance.addActionListener(e -> newInstanceDialog());
+
+        instanceRow.add(instLabel);
+        instanceRow.add(instanceBox);
+        instanceRow.add(newInstance);
+        instanceRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(instanceRow);
+
+        body.add(Box.createVerticalGlue());
+
+        // Footer
+        JPanel footer = new JPanel(new BorderLayout(10, 0));
+        footer.setOpaque(false);
+        footer.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel footLeft = new JPanel();
+        footLeft.setOpaque(false);
+        footLeft.setLayout(new BoxLayout(footLeft, BoxLayout.Y_AXIS));
+        footerCaption = new JLabel("Ready to Install");
+        footerCaption.setFont(uiFont(Font.BOLD, 13));
+        footerCaption.setForeground(TEXT);
+        footerDetail = new JLabel("Latest Release: none \u2022 Installed: none");
+        footerDetail.setFont(uiFont(Font.PLAIN, 12));
+        footerDetail.setForeground(MUTED);
+        footLeft.add(footerCaption);
+        footLeft.add(Box.createVerticalStrut(4));
+        footLeft.add(footerDetail);
+
+        checkButton = new RoundedButton("Check for updates", BTN, TEXT, BTN_HOVER);
+        checkButton.addActionListener(e -> checkForUpdates());
+        JPanel footCenter = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        footCenter.setOpaque(false);
+        footCenter.add(checkButton);
+
+        JPanel footRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        footRight.setOpaque(false);
+        playButton = new RoundedButton("Install & Play", GREEN, Color.WHITE, GREEN_HOVER);
+        playButton.setFont(uiFont(Font.BOLD, 14));
+        playButton.addActionListener(e -> installAndPlay());
+        GearButton gear = new GearButton();
+        gear.setToolTipText("Settings");
+        gear.addActionListener(e -> settingsDialog());
+        footRight.add(playButton);
+        footRight.add(gear);
+
+        footer.add(footLeft, BorderLayout.WEST);
+        footer.add(footCenter, BorderLayout.CENTER);
+        footer.add(footRight, BorderLayout.EAST);
+        body.add(footer);
+
+        // Keep BoxLayout from stretching rows; only the glue may grow.
+        for (Component c : body.getComponents()) {
+            if (c instanceof Box.Filler) continue;
+            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, c.getPreferredSize().height));
         }
-        if (!props.containsKey("repo")) props.setProperty("repo", DEFAULT_REPO);
-        return props;
+
+        return body;
     }
 
-    private String repo() {
-        return loadConfig().getProperty("repo", DEFAULT_REPO);
-    }
+    // ------------------------------------------------------------ State/UI
 
-    private void refreshLabels() {
-        String installed = latestInstalled();
-        installedLabel.setText("Installed version: " + (installed == null ? "none" : installed));
-        playButton.setText(installed == null && latestTag == null ? "Play (nothing installed)" : "Play");
+    private void refresh() {
+        String installed = selected == null ? null : installedTagFor(selected);
+        String plain = installed == null ? null : stripV(installed);
+
+        installedValue.setText("Installed version: " + (plain == null ? "none" : plain));
+        if (installed == null) {
+            installedPill.set("Not Installed", AMBER_BG, AMBER_FG);
+        } else if (latestTag != null && !latestTag.equals(installed)) {
+            installedPill.set("Update available", AMBER_BG, AMBER_FG);
+        } else {
+            installedPill.set("Installed", GREEN_BG, GREEN_FG);
+        }
+
+        if (latestTag == null) {
+            latestValue.setText("Latest release: not checked");
+            latestPill.set("Not checked", new Color(0x9aa1ad, true), new Color(0xc4c9d2));
+        } else {
+            latestValue.setText("Latest release: " + latestTag);
+            boolean upToDate = installed != null && installed.equals(latestTag);
+            if (upToDate) latestPill.set("Up to date", GREEN_BG, GREEN_FG);
+            else latestPill.set(latestTag + " available", GREEN_BG, GREEN_FG);
+        }
+
+        boolean canPlay = latestTag != null || installed != null;
+        playButton.setEnabled(canPlay && !busy);
+        checkButton.setEnabled(!busy);
+        playButton.setText(latestTag != null && (installed == null || !installed.equals(latestTag))
+                ? "Install & Play" : "Play");
+
+        if (latestTag != null && (installed == null || !installed.equals(latestTag))) {
+            footerCaption.setText("Ready to Install");
+        } else if (installed != null) {
+            footerCaption.setText("Ready to Play");
+        } else {
+            footerCaption.setText("Not Installed");
+        }
+        footerDetail.setText("Latest Release: " + (latestTag == null ? "not checked" : latestTag)
+                + " \u2022 Installed: " + (plain == null ? "none" : plain));
+
+        if (!busy && statusLine.getText().isEmpty()) statusLine.setText("Ready");
+        frame.revalidate();
+        frame.repaint();
     }
 
     private void setStatus(String text) {
-        SwingUtilities.invokeLater(() -> statusLabel.setText(text));
+        SwingUtilities.invokeLater(() -> {
+            statusLine.setText(text);
+            refresh();
+        });
     }
 
+    private void setBusy(boolean value) {
+        busy = value;
+        checkButton.setEnabled(!busy);
+        playButton.setEnabled(!busy && (latestTag != null || (selected != null && installedTagFor(selected) != null)));
+    }
+
+    // ------------------------------------------------------------- Actions
+
     private void checkForUpdates() {
-        checkButton.setEnabled(false);
+        setBusy(true);
         setStatus("Checking GitHub releases...");
         new Thread(() -> {
             try {
                 Release release = fetchLatestRelease();
-                latestTag = release.tag;
-                latestDownloadUrl = release.downloadUrl;
                 SwingUtilities.invokeLater(() -> {
-                    latestLabel.setText("Latest release: " + latestTag);
-                    String installed = latestInstalled();
-                    if (latestTag.equals(installed)) {
-                        setStatus("You have the latest version");
-                        latestTag = null;
+                    latestTag = release.tag;
+                    latestAssetUrl = release.downloadUrl;
+                    busy = false;
+                    String installed = selected == null ? null : installedTagFor(selected);
+                    if (release.tag.equals(installed)) {
+                        statusLine.setText("You have the latest version");
                     } else {
-                        setStatus("Update available: " + latestTag + " (press Play to download)");
+                        statusLine.setText("Update available: " + release.tag + " (ready to download & play)");
                     }
-                    refreshLabels();
+                    refresh();
                 });
             } catch (Exception e) {
                 SwingUtilities.invokeLater(() -> {
-                    latestLabel.setText("Latest release: check failed");
-                    setStatus("Check failed: " + e.getMessage());
+                    statusLine.setText("Check failed: " + e.getMessage());
+                    busy = false;
+                    refresh();
                 });
-            } finally {
-                SwingUtilities.invokeLater(() -> checkButton.setEnabled(true));
             }
         }, "release-check").start();
     }
 
-    private void downloadAndPlay() {
+    private void installAndPlay() {
+        if (busy || selected == null) return;
+        Instance inst = selected;
         String tag = latestTag;
-        String url = latestDownloadUrl;
-        if (tag == null || url == null) return;
-        checkButton.setEnabled(false);
-        playButton.setEnabled(false);
-        setStatus("Downloading " + tag + "...");
-        new Thread(() -> {
-            try {
-                Path dir = VERSIONS.resolve(tag);
-                Files.createDirectories(dir);
-                Path jar = dir.resolve("NotMineCraft-" + tag + ".jar");
-                Path tmp = dir.resolve("NotMineCraft-" + tag + ".jar.part");
-                download(url, tmp);
-                Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING);
-                SwingUtilities.invokeLater(() -> {
-                    latestTag = null;
-                    latestLabel.setText("Latest release: " + tag);
-                    refreshLabels();
-                    setStatus("Downloaded " + tag);
-                    play(jar);
-                });
-            } catch (Exception e) {
-                SwingUtilities.invokeLater(() -> setStatus("Download failed: " + e.getMessage()));
-            } finally {
-                SwingUtilities.invokeLater(() -> {
-                    checkButton.setEnabled(true);
-                    playButton.setEnabled(true);
-                });
-            }
-        }, "download").start();
-    }
+        String installed = installedTagFor(inst);
 
-    private void playInstalled() {
-        String installed = latestInstalled();
-        if (installed == null) {
+        if (tag != null && !tag.equals(installed)) {
+            String url = latestAssetUrl;
+            if (url == null) return;
+            setBusy(true);
+            setStatus("Downloading " + tag + "...");
+            new Thread(() -> {
+                try {
+                    Path dir = VERSIONS.resolve(tag);
+                    Files.createDirectories(dir);
+                    String version = stripV(tag);
+                    Path jar = dir.resolve("NotMineCraft-" + version + ".jar");
+                    Path tmp = dir.resolve("NotMineCraft-" + version + ".jar.part");
+                    download(url, tmp);
+                    Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING);
+                    SwingUtilities.invokeLater(() -> {
+                        inst.version = tag;
+                        saveInstance(inst);
+                        busy = false;
+                        statusLine.setText("Downloaded " + tag + " for " + inst.name);
+                        refresh();
+                        launch(inst, jar, tag);
+                    });
+                } catch (Exception e) {
+                    SwingUtilities.invokeLater(() -> {
+                        busy = false;
+                        statusLine.setText("Download failed: " + e.getMessage());
+                        refresh();
+                    });
+                }
+            }, "download").start();
+            return;
+        }
+
+        String useTag = installed != null ? installed : tag;
+        Path jar = jarFor(useTag);
+        if (jar == null) {
             setStatus("No version installed. Press Check for updates first");
             return;
         }
-        Path jar = VERSIONS.resolve(installed).resolve("NotMineCraft-" + installed + ".jar");
-        play(jar);
+        launch(inst, jar, useTag);
     }
 
-    private void play(Path jar) {
+    private void launch(Instance inst, Path jar, String tag) {
         try {
             Path java = Path.of(System.getProperty("java.home"), "bin", "java.exe");
             if (!Files.exists(java)) java = Path.of(System.getProperty("java.home"), "bin", "java");
-            ProcessBuilder pb = new ProcessBuilder(java.toString(), "-jar", jar.toString());
-            pb.directory(BASE.toFile());
+
+            List<String> cmd = new ArrayList<>();
+            cmd.add(java.toString());
+            // Vanilla instances run the game jar alone: no mods, no extra classpath.
+            if (INSTANCE_VANILLA.equals(inst.type)) {
+                cmd.add("-Dnotminecraft.vanilla=true");
+            }
+            cmd.add("-jar");
+            cmd.add(jar.toString());
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(inst.dir.toFile());
             pb.inheritIO();
             pb.start();
-            setStatus("Started " + jar.getParent().getFileName());
+
+            if (inst.version == null || !inst.version.equals(tag)) {
+                inst.version = tag;
+                saveInstance(inst);
+            }
+            setStatus("Started " + inst.name + " (" + tag + ")");
+            refresh();
         } catch (IOException e) {
             setStatus("Could not start game: " + e.getMessage());
         }
     }
+
+    // ------------------------------------------------------------ Dialogs
+
+    private void newInstanceDialog() {
+        JDialog dialog = new JDialog(frame, "New Instance", true);
+        dialog.setResizable(false);
+        JPanel content = new JPanel();
+        content.setBackground(CARD);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBorder(new EmptyBorder(16, 16, 16, 16));
+
+        JLabel nameLabel = new JLabel("Instance name");
+        nameLabel.setFont(uiFont(Font.BOLD, 12));
+        nameLabel.setForeground(MUTED);
+        nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JTextField nameField = new JTextField("New World");
+        nameField.setMaximumSize(new Dimension(320, 32));
+        nameField.setPreferredSize(new Dimension(320, 32));
+        nameField.setBackground(BTN);
+        nameField.setForeground(TEXT);
+        nameField.setCaretColor(TEXT);
+        nameField.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER), new EmptyBorder(4, 8, 4, 8)));
+        nameField.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel typeLabel = new JLabel("Game type");
+        typeLabel.setFont(uiFont(Font.BOLD, 12));
+        typeLabel.setForeground(MUTED);
+        typeLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        String[] types = {"Vanilla \u2014 no mods"};
+        JComboBox<String> typeBox = new JComboBox<>(types);
+        typeBox.setMaximumSize(new Dimension(320, 32));
+        typeBox.setPreferredSize(new Dimension(320, 32));
+        typeBox.setBackground(BTN);
+        typeBox.setForeground(TEXT);
+        typeBox.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        RoundedButton cancel = new RoundedButton("Cancel", BTN, TEXT, BTN_HOVER);
+        cancel.addActionListener(e -> dialog.dispose());
+        RoundedButton create = new RoundedButton("Create Instance", GREEN, Color.WHITE, GREEN_HOVER);
+        create.addActionListener(e -> {
+            String name = nameField.getText().trim();
+            if (name.isEmpty()) name = "New World";
+            Instance inst = createInstance(name, INSTANCE_VANILLA);
+            if (inst != null) {
+                dialog.dispose();
+                refreshInstanceBox(inst);
+                setStatus("Created instance " + inst.name + " (Vanilla, no mods)");
+            } else {
+                JOptionPane.showMessageDialog(dialog, "Could not create the instance folder.");
+            }
+        });
+        buttons.add(cancel);
+        buttons.add(create);
+
+        content.add(nameLabel);
+        content.add(Box.createVerticalStrut(6));
+        content.add(nameField);
+        content.add(Box.createVerticalStrut(12));
+        content.add(typeLabel);
+        content.add(Box.createVerticalStrut(6));
+        content.add(typeBox);
+        content.add(Box.createVerticalStrut(10));
+        JLabel note = new JLabel("Vanilla instances load no mods.");
+        note.setFont(uiFont(Font.PLAIN, 12));
+        note.setForeground(MUTED);
+        note.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(note);
+        content.add(Box.createVerticalStrut(14));
+        content.add(buttons);
+
+        dialog.setContentPane(content);
+        dialog.pack();
+        dialog.setLocationRelativeTo(frame);
+        dialog.setVisible(true);
+    }
+
+    private void settingsDialog() {
+        JDialog dialog = new JDialog(frame, "Settings", true);
+        dialog.setResizable(false);
+        JPanel content = new JPanel();
+        content.setBackground(CARD);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBorder(new EmptyBorder(16, 16, 16, 16));
+
+        JLabel title = new JLabel("Launcher settings");
+        title.setFont(uiFont(Font.BOLD, 14));
+        title.setForeground(TEXT);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(title);
+        content.add(Box.createVerticalStrut(10));
+        content.add(infoLabel("Data folder: " + BASE));
+        content.add(infoLabel("Instances folder: " + INSTANCES));
+        content.add(infoLabel("Versions folder: " + VERSIONS));
+        content.add(infoLabel("Release source: github.com/" + repo() + " (public, no token needed)"));
+        content.add(Box.createVerticalStrut(14));
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        buttons.setAlignmentX(Component.LEFT_ALIGNMENT);
+        RoundedButton open = new RoundedButton("Open folder", BTN, TEXT, BTN_HOVER);
+        open.addActionListener(e -> {
+            try {
+                Desktop.getDesktop().open(BASE.toFile());
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(dialog, "Could not open folder: " + ex.getMessage());
+            }
+        });
+        RoundedButton close = new RoundedButton("Close", GREEN, Color.WHITE, GREEN_HOVER);
+        close.addActionListener(e -> dialog.dispose());
+        buttons.add(open);
+        buttons.add(close);
+        content.add(buttons);
+
+        dialog.setContentPane(content);
+        dialog.pack();
+        dialog.setLocationRelativeTo(frame);
+        dialog.setVisible(true);
+    }
+
+    private static JLabel infoLabel(String text) {
+        JLabel l = new JLabel(text);
+        l.setFont(uiFont(Font.PLAIN, 12));
+        l.setForeground(MUTED);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        l.setBorder(new EmptyBorder(2, 0, 2, 0));
+        return l;
+    }
+
+    // ----------------------------------------------------------- Instances
+
+    private static final class Instance {
+        final String id;
+        final Path dir;
+        final String name;
+        final String type;
+        String version;
+
+        Instance(String id, Path dir, String name, String type, String version) {
+            this.id = id;
+            this.dir = dir;
+            this.name = name;
+            this.type = type;
+            this.version = version;
+        }
+
+        @Override
+        public String toString() {
+            String kind = INSTANCE_VANILLA.equals(type) ? "Vanilla \u2014 no mods" : type;
+            return name + "  \u2022  " + kind;
+        }
+    }
+
+    private void loadInstances() {
+        instances.clear();
+        if (Files.isDirectory(INSTANCES)) {
+            try (Stream<Path> dirs = Files.list(INSTANCES)) {
+                dirs.filter(Files::isDirectory).sorted().forEach(dir -> {
+                    Instance inst = readInstance(dir);
+                    if (inst != null) instances.add(inst);
+                });
+            } catch (IOException ignored) {
+            }
+        }
+        if (instances.isEmpty()) {
+            Instance fresh = createInstance("Vanilla", INSTANCE_VANILLA);
+            if (fresh != null) instances.add(fresh);
+        }
+        String last = loadConfig().getProperty("lastInstance", "");
+        selected = instances.stream().filter(i -> i.id.equals(last)).findFirst()
+                .orElse(instances.get(0));
+    }
+
+    private Instance readInstance(Path dir) {
+        Properties p = new Properties();
+        Path file = dir.resolve("instance.properties");
+        if (Files.exists(file)) {
+            try (var in = Files.newInputStream(file)) {
+                p.load(in);
+            } catch (IOException ignored) {
+            }
+        }
+        Instance inst = new Instance(
+                dir.getFileName().toString(),
+                dir,
+                p.getProperty("name", dir.getFileName().toString()),
+                p.getProperty("type", INSTANCE_VANILLA),
+                p.getProperty("version", ""));
+        if (inst.version.isEmpty()) inst.version = null;
+        return inst;
+    }
+
+    private Instance createInstance(String displayName, String type) {
+        String baseId = displayName.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
+        if (baseId.isEmpty()) baseId = "instance";
+        String id = baseId;
+        int n = 2;
+        while (Files.exists(INSTANCES.resolve(id))) {
+            id = baseId + "-" + n++;
+        }
+        Path dir = INSTANCES.resolve(id);
+        try {
+            Files.createDirectories(dir);
+            if (INSTANCE_VANILLA.equals(type)) {
+                Files.createDirectories(dir.resolve("saves"));
+            } else {
+                Files.createDirectories(dir.resolve("mods"));
+            }
+            Instance inst = new Instance(id, dir, displayName, type, null);
+            saveInstance(inst);
+            return inst;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void saveInstance(Instance inst) {
+        Properties p = new Properties();
+        p.setProperty("name", inst.name);
+        p.setProperty("type", inst.type);
+        p.setProperty("version", inst.version == null ? "" : inst.version);
+        try {
+            Files.createDirectories(inst.dir);
+            try (var out = Files.newOutputStream(inst.dir.resolve("instance.properties"))) {
+                p.store(out, "NotMineCraft instance");
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void refreshInstanceBox(Instance select) {
+        ActionListener[] listeners = instanceBox.getActionListeners();
+        for (ActionListener l : listeners) instanceBox.removeActionListener(l);
+        DefaultComboBoxModel<Instance> model = new DefaultComboBoxModel<>();
+        for (Instance i : instances) model.addElement(i);
+        instanceBox.setModel(model);
+        selected = select;
+        instanceBox.setSelectedItem(select);
+        for (ActionListener l : listeners) instanceBox.addActionListener(l);
+        saveLastInstance(select.id);
+        refresh();
+    }
+
+    // -------------------------------------------------------------- GitHub
 
     private record Release(String tag, String downloadUrl) {
     }
@@ -229,7 +751,7 @@ public class LauncherMain {
         if (!assetsMatcher.find()) throw new IOException("No assets in release " + tag);
         String assets = assetsMatcher.group(1);
 
-        String version = tag.startsWith("v") ? tag.substring(1) : tag;
+        String version = stripV(tag);
         String expected = "NotMineCraft-" + version + ".jar";
         Matcher assetMatcher = Pattern.compile("\"id\"\\s*:\\s*(\\d+)[^{}]*?\"name\"\\s*:\\s*\"([^\"]+)\"")
                 .matcher(assets);
@@ -266,34 +788,358 @@ public class LauncherMain {
         }
     }
 
-    private String latestInstalled() {
-        if (!Files.isDirectory(VERSIONS)) return null;
-        List<String> tags = new ArrayList<>();
-        try (Stream<Path> dirs = Files.list(VERSIONS)) {
-            dirs.filter(Files::isDirectory).forEach(p -> {
-                String tag = p.getFileName().toString();
-                if (Files.exists(p.resolve("NotMineCraft-" + tag + ".jar"))) tags.add(tag);
-            });
-        } catch (IOException e) {
-            return null;
-        }
-        return tags.stream().max(Comparator.comparing(LauncherMain::versionKey)).orElse(null);
+    // ------------------------------------------------------------- Helpers
+
+    private static String stripV(String tag) {
+        return tag.startsWith("v") ? tag.substring(1) : tag;
     }
 
-    private static String versionKey(String tag) {
-        String v = tag.startsWith("v") ? tag.substring(1) : tag;
-        String[] parts = v.split("[.\\-]");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 4; i++) {
-            long n = 0;
-            if (i < parts.length) {
-                try {
-                    n = Long.parseLong(parts[i].replaceAll("[^0-9]", ""));
-                } catch (NumberFormatException ignored) {
-                }
+    private Path jarFor(String tag) {
+        if (tag == null) return null;
+        Path jar = VERSIONS.resolve(tag).resolve("NotMineCraft-" + stripV(tag) + ".jar");
+        return Files.exists(jar) ? jar : null;
+    }
+
+    private String installedTagFor(Instance inst) {
+        if (inst == null || inst.version == null) return null;
+        return jarFor(inst.version) != null ? inst.version : null;
+    }
+
+    private Properties loadConfig() {
+        Properties props = new Properties();
+        if (Files.exists(CONFIG)) {
+            try (var in = Files.newInputStream(CONFIG)) {
+                props.load(in);
+            } catch (IOException ignored) {
             }
-            sb.append(String.format("%010d", n));
         }
-        return sb.toString();
+        if (!props.containsKey("repo")) props.setProperty("repo", DEFAULT_REPO);
+        return props;
+    }
+
+    private void saveLastInstance(String id) {
+        Properties props = loadConfig();
+        props.setProperty("lastInstance", id);
+        try {
+            Files.createDirectories(BASE);
+            try (var out = Files.newOutputStream(CONFIG)) {
+                props.store(out, "NotMineCraft launcher settings");
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private String repo() {
+        return loadConfig().getProperty("repo", DEFAULT_REPO);
+    }
+
+    private static Font uiFont(int style, int size) {
+        return new Font("Segoe UI", style, size);
+    }
+
+    private static BufferedImage drawLogo(int size) {
+        BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        int s = size / 4;
+        // Original blocky icon: green top, brown body.
+        g.setColor(new Color(0x5fae3c));
+        g.fillRect(0, 0, size, size / 2);
+        g.setColor(new Color(0x4b8c2f));
+        g.fillRect(0, size / 4, size / 2, size / 4);
+        g.fillRect(size / 2, 0, size / 2, s);
+        g.setColor(new Color(0x8a5a3a));
+        g.fillRect(0, size / 2, size, size / 2);
+        g.setColor(new Color(0x744a2f));
+        g.fillRect(s, size / 2 + s, s, s);
+        g.fillRect(size / 2 + s / 2, size / 2 + s / 2, s, s);
+        g.dispose();
+        return img;
+    }
+
+    // -------------------------------------------------------- UI widgets
+
+    static final class RoundedButton extends JButton {
+        private final Color bg;
+        private final Color hover;
+        private boolean over;
+
+        RoundedButton(String text, Color bg, Color fg, Color hover) {
+            super(text);
+            this.bg = bg;
+            this.hover = hover;
+            setForeground(fg);
+            setFont(uiFont(Font.BOLD, 13));
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setBorderPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setBorder(new EmptyBorder(9, 16, 9, 16));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    over = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    over = false;
+                    repaint();
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Color fill = isEnabled() ? (over ? hover : bg) : new Color(0x2a2f39);
+            g2.setColor(fill);
+            g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 10, 10));
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    }
+
+    static final class GearButton extends JButton {
+        private boolean over;
+
+        GearButton() {
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setBorderPainted(false);
+            setOpaque(false);
+            setPreferredSize(new Dimension(42, 38));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    over = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    over = false;
+                    repaint();
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (over) {
+                g2.setColor(BTN_HOVER);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
+            }
+            int cx = getWidth() / 2;
+            int cy = getHeight() / 2;
+            g2.setColor(new Color(0xc4c9d2));
+            for (int i = 0; i < 8; i++) {
+                java.awt.geom.AffineTransform old = g2.getTransform();
+                g2.rotate(i * Math.PI / 4, cx, cy);
+                g2.fillRect(cx - 2, cy - 11, 4, 5);
+                g2.setTransform(old);
+            }
+            g2.fillOval(cx - 8, cy - 8, 16, 16);
+            g2.setColor(CARD);
+            g2.fillOval(cx - 3, cy - 3, 6, 6);
+            g2.dispose();
+        }
+    }
+
+    static final class WindowButton extends JButton {
+        private final boolean close;
+        private boolean over;
+
+        WindowButton(boolean close) {
+            this.close = close;
+            setContentAreaFilled(false);
+            setFocusPainted(false);
+            setBorderPainted(false);
+            setOpaque(false);
+            setPreferredSize(new Dimension(42, 30));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    over = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    over = false;
+                    repaint();
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (over) {
+                g2.setColor(close ? new Color(0xc0392b) : new Color(0x2a2f39));
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+            }
+            g2.setColor(close && over ? Color.WHITE : new Color(0xc4c9d2));
+            g2.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int cx = getWidth() / 2;
+            int cy = getHeight() / 2;
+            if (close) {
+                g2.drawLine(cx - 5, cy - 5, cx + 5, cy + 5);
+                g2.drawLine(cx + 5, cy - 5, cx - 5, cy + 5);
+            } else {
+                g2.drawLine(cx - 6, cy, cx + 6, cy);
+            }
+            g2.dispose();
+        }
+    }
+
+    static final class Pill extends JComponent {
+        private String text;
+        private Color bg;
+        private Color fg;
+
+        Pill(String text, Color bg, Color fg) {
+            this.text = text;
+            this.bg = bg;
+            this.fg = fg;
+            setFont(uiFont(Font.BOLD, 11));
+            setOpaque(false);
+        }
+
+        void set(String text, Color bg, Color fg) {
+            this.text = text;
+            this.bg = bg;
+            this.fg = fg;
+            revalidate();
+            repaint();
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            FontMetrics fm = getFontMetrics(getFont());
+            return new Dimension(fm.stringWidth(text) + 18, fm.getHeight() + 6);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(bg);
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 999, 999);
+            g2.setColor(fg);
+            g2.setFont(getFont());
+            FontMetrics fm = g2.getFontMetrics();
+            int tx = (getWidth() - fm.stringWidth(text)) / 2;
+            int ty = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
+            g2.drawString(text, tx, ty);
+            g2.dispose();
+        }
+    }
+
+    static final class RoundedPanel extends JPanel {
+        RoundedPanel(LayoutManager lm) {
+            super(lm);
+            setOpaque(false);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(CARD);
+            g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+            g2.setColor(BORDER);
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    }
+
+    /** Original procedural key art drawn in code. No external assets. */
+    static final class Banner extends JComponent {
+        Banner() {
+            setPreferredSize(new Dimension(0, 220));
+            setOpaque(true);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            int w = getWidth();
+            int h = getHeight();
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            // Sunset sky
+            LinearGradientPaint sky = new LinearGradientPaint(0, 0, 0, h,
+                    new float[]{0f, 0.45f, 0.75f, 1f},
+                    new Color[]{new Color(0x101d33), new Color(0x3a4e6e), new Color(0xd98a54), new Color(0xf3c078)});
+            g2.setPaint(sky);
+            g2.fillRect(0, 0, w, h);
+
+            // Blocky sun in the upper sky
+            g2.setColor(new Color(0xffe2a8, true));
+            g2.fillRect((int) (w * 0.78), (int) (h * 0.14), 34, 34);
+            g2.setColor(new Color(0xfff3d0, true));
+            g2.fillRect((int) (w * 0.78) + 8, (int) (h * 0.14) + 8, 18, 18);
+
+            // Distant blocky hills
+            drawHills(g2, w, h, 0.72f, 16, new Color(0x4a4f6a), 0.021, 0.057, 30, 54, 1.3);
+            drawHills(g2, w, h, 0.80f, 14, new Color(0x33575a), 0.017, 0.049, 36, 62, 2.1);
+
+            // Mid blocky trees
+            drawTree(g2, (int) (w * 0.08), (int) (h * 0.84), 10, new Color(0x27503f), new Color(0x1b332c));
+            drawTree(g2, (int) (w * 0.22), (int) (h * 0.86), 8, new Color(0x2d5c46), new Color(0x1b332c));
+            drawTree(g2, (int) (w * 0.86), (int) (h * 0.86), 9, new Color(0x27503f), new Color(0x1b332c));
+
+            // Near blocky ground
+            drawHills(g2, w, h, 0.90f, 12, new Color(0x1e3b34), 0.013, 0.041, 34, 52, 0.4);
+
+            // Darken bottom-left for text
+            LinearGradientPaint shade = new LinearGradientPaint(0, 0, w * 0.6f, 0, new float[]{0f, 1f},
+                    new Color[]{new Color(0, 0, 0, 150), new Color(0, 0, 0, 0)});
+            g2.setPaint(shade);
+            g2.fillRect(0, h - 90, w, 90);
+
+            // Title
+            g2.setFont(new Font("Segoe UI", Font.BOLD, 40));
+            String title = "NOTMINECRAFT";
+            g2.setColor(new Color(0x0b0d11));
+            g2.drawString(title, 25, h - 44);
+            g2.setColor(Color.WHITE);
+            g2.drawString(title, 23, h - 46);
+
+            g2.setFont(new Font("Segoe UI", Font.PLAIN, 15));
+            g2.setColor(new Color(0xf0e6d2));
+            g2.drawString("A voxel sandbox adventure", 25, h - 20);
+            g2.dispose();
+        }
+
+        private static void drawHills(Graphics2D g2, int w, int h, float baseY, int block,
+                                      Color color, double f1, double f2, int amp, int base, double phase) {
+            int y0 = (int) (h * baseY);
+            g2.setColor(color);
+            for (int x = 0; x < w; x += block) {
+                int hgt = (int) (base + amp * 0.55 * Math.sin(x * f1 + phase)
+                        + amp * 0.45 * Math.sin(x * f2 + phase * 2));
+                int top = y0 - (hgt / block) * block;
+                g2.fillRect(x, top, block, h - top);
+            }
+        }
+
+        private static void drawTree(Graphics2D g2, int cx, int baseY, int block, Color canopy, Color trunk) {
+            g2.setColor(trunk);
+            g2.fillRect(cx - block / 2, baseY - block * 3, block, block * 4);
+            g2.setColor(canopy);
+            g2.fillRect(cx - block * 2, baseY - block * 5, block * 4, block * 2);
+            g2.fillRect(cx - block * 3 / 2, baseY - block * 6, block * 3, block);
+            g2.fillRect(cx - block, baseY - block * 4, block * 2, block);
+        }
     }
 }

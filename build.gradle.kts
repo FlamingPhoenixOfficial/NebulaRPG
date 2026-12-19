@@ -49,6 +49,7 @@ tasks.test {
 tasks.jar {
     manifest {
         attributes["Main-Class"] = "self.twilight.game.Main"
+        attributes["Implementation-Version"] = project.version.toString()
     }
 }
 

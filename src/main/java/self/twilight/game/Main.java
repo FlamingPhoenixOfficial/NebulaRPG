@@ -15,7 +15,8 @@ import static org.lwjgl.opengl.GL13.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
 
 public class Main {
-    private static final String VERSION = "0.0.1";
+    private static final String VERSION = Main.class.getPackage().getImplementationVersion() == null
+            ? "dev" : Main.class.getPackage().getImplementationVersion();
 
     private long window;
     private int width = 1280;
