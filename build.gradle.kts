@@ -61,6 +61,7 @@ fun registerFatJar(name: String, baseName: String, mainClass: String, includeDep
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
         manifest {
             attributes["Main-Class"] = mainClass
+            attributes["Implementation-Version"] = project.version.toString()
         }
         from(sourceSets.main.get().output)
         if (!includeDependencies) {

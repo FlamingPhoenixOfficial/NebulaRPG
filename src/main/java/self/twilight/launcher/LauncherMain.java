@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 public class LauncherMain {
-    private static final String VERSION = "0.0.1";
+    private static final String VERSION = LauncherMain.class.getPackage().getImplementationVersion() == null
+            ? "dev" : LauncherMain.class.getPackage().getImplementationVersion();
     private static final String DEFAULT_REPO = "FlamingPhoenixOfficial/NotMineCraft";
 
     private static final Path BASE = Path.of(System.getProperty("user.home"), ".notminecraft");
@@ -35,7 +36,6 @@ public class LauncherMain {
     private JLabel installedLabel;
     private JLabel latestLabel;
     private JLabel statusLabel;
-    private JPasswordField tokenField;
     private JButton playButton;
     private JButton checkButton;
 
@@ -55,7 +55,7 @@ public class LauncherMain {
 
         frame = new JFrame("NotMineCraft Launcher " + VERSION);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        frame.setSize(520, 300);
+        frame.setSize(520, 220);
         frame.setLocationRelativeTo(null);
 
         JPanel panel = new JPanel(new BorderLayout(10, 10));
@@ -68,15 +68,6 @@ public class LauncherMain {
         info.add(installedLabel);
         info.add(latestLabel);
         info.add(statusLabel);
-
-        JPanel tokenPanel = new JPanel(new BorderLayout(6, 0));
-        tokenPanel.add(new JLabel("GitHub token:"), BorderLayout.WEST);
-        tokenField = new JPasswordField();
-        tokenField.setText(loadConfig().getProperty("token", ""));
-        JButton saveButton = new JButton("Save");
-        saveButton.addActionListener(e -> saveToken());
-        tokenPanel.add(tokenField, BorderLayout.CENTER);
-        tokenPanel.add(saveButton, BorderLayout.EAST);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         checkButton = new JButton("Check for updates");
@@ -92,28 +83,12 @@ public class LauncherMain {
         buttons.add(checkButton);
         buttons.add(playButton);
 
-        panel.add(info, BorderLayout.NORTH);
-        panel.add(tokenPanel, BorderLayout.CENTER);
+        panel.add(info, BorderLayout.CENTER);
         panel.add(buttons, BorderLayout.SOUTH);
 
         frame.setContentPane(panel);
         refreshLabels();
         frame.setVisible(true);
-    }
-
-    private void saveToken() {
-        Properties props = loadConfig();
-        props.setProperty("token", new String(tokenField.getPassword()).trim());
-        props.setProperty("repo", props.getProperty("repo", DEFAULT_REPO));
-        try {
-            Files.createDirectories(BASE);
-            try (var out = Files.newOutputStream(CONFIG)) {
-                props.store(out, "NotMineCraft launcher settings");
-            }
-            setStatus("Token saved");
-        } catch (IOException e) {
-            setStatus("Could not save token: " + e.getMessage());
-        }
     }
 
     private Properties loadConfig() {
@@ -133,10 +108,6 @@ public class LauncherMain {
         return loadConfig().getProperty("repo", DEFAULT_REPO);
     }
 
-    private String token() {
-        return loadConfig().getProperty("token", "").trim();
-    }
-
     private void refreshLabels() {
         String installed = latestInstalled();
         installedLabel.setText("Installed version: " + (installed == null ? "none" : installed));
@@ -148,10 +119,6 @@ public class LauncherMain {
     }
 
     private void checkForUpdates() {
-        if (token().isEmpty()) {
-            setStatus("Set a GitHub token first");
-            return;
-        }
         checkButton.setEnabled(false);
         setStatus("Checking GitHub releases...");
         new Thread(() -> {
@@ -242,10 +209,8 @@ public class LauncherMain {
     }
 
     private Release fetchLatestRelease() throws IOException, InterruptedException {
-        String token = token();
         URI uri = URI.create("https://api.github.com/repos/" + repo() + "/releases/latest");
         HttpRequest req = HttpRequest.newBuilder(uri)
-                .header("Authorization", "Bearer " + token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("User-Agent", "NotMineCraftLauncher")
@@ -264,7 +229,8 @@ public class LauncherMain {
         if (!assetsMatcher.find()) throw new IOException("No assets in release " + tag);
         String assets = assetsMatcher.group(1);
 
-        String expected = "NotMineCraft-" + tag + ".jar";
+        String version = tag.startsWith("v") ? tag.substring(1) : tag;
+        String expected = "NotMineCraft-" + version + ".jar";
         Matcher assetMatcher = Pattern.compile("\"id\"\\s*:\\s*(\\d+)[^{}]*?\"name\"\\s*:\\s*\"([^\"]+)\"")
                 .matcher(assets);
         while (assetMatcher.find()) {
@@ -284,7 +250,6 @@ public class LauncherMain {
 
     private void download(String url, Path target) throws IOException, InterruptedException {
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                .header("Authorization", "Bearer " + token())
                 .header("Accept", "application/octet-stream")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("User-Agent", "NotMineCraftLauncher")
