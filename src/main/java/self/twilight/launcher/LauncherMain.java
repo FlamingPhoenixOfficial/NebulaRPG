@@ -665,6 +665,11 @@ public class LauncherMain {
         forgot.setFont(uiFont(Font.PLAIN, 12));
         forgot.setBorder(new EmptyBorder(6, 10, 6, 10));
         forgot.setToolTipText("Send a password reset link to your email");
+        RoundedButton resend = new RoundedButton("Resend confirmation email", BTN, TEXT, BTN_HOVER);
+        resend.setFont(uiFont(Font.PLAIN, 12));
+        resend.setBorder(new EmptyBorder(6, 10, 6, 10));
+        resend.setToolTipText("Send a new email confirmation link");
+        final boolean[] resendWanted = {false};
 
         JLabel forgotNote = new JLabel("<html>Enter your email. We will send you a link to<br>choose a new password.</html>");
         forgotNote.setFont(uiFont(Font.PLAIN, 12));
@@ -687,6 +692,7 @@ public class LauncherMain {
             confirmField.setVisible(create);
             hint.setVisible(create);
             forgot.setVisible(!create && !forgotMode);
+            resend.setVisible(!create && !forgotMode && resendWanted[0]);
             forgotNote.setVisible(forgotMode);
             message.setForeground(new Color(0xf5b84a));
             message.setText(" ");
@@ -702,6 +708,42 @@ public class LauncherMain {
             mode[0] = 2;
             applyMode.run();
             emailField.requestFocusInWindow();
+        });
+
+        resend.addActionListener(e -> {
+            String email = emailField.getText().trim();
+            if (!isValidEmail(email)) {
+                message.setForeground(new Color(0xf5b84a));
+                message.setText("Enter a valid email address.");
+                return;
+            }
+            resend.setEnabled(false);
+            message.setForeground(MUTED);
+            message.setText("Sending confirmation email...");
+            Thread t = new Thread(() -> {
+                try {
+                    auth.resendConfirmation(email);
+                    SwingUtilities.invokeLater(() -> {
+                        resend.setEnabled(true);
+                        message.setForeground(GREEN_FG);
+                        message.setText("<html>If this account is not confirmed yet, a new<br>confirmation email is on its way. Check your inbox.</html>");
+                    });
+                } catch (SupabaseAuth.AuthException ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        resend.setEnabled(true);
+                        message.setForeground(new Color(0xf5b84a));
+                        message.setText("<html>" + escapeHtml(ex.getMessage()) + "</html>");
+                    });
+                } catch (Exception ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        resend.setEnabled(true);
+                        message.setForeground(new Color(0xf5b84a));
+                        message.setText("Something went wrong. Please try again.");
+                    });
+                }
+            }, "resend-confirmation");
+            t.setDaemon(true);
+            t.start();
         });
 
         Runnable submitAction = () -> {
@@ -773,6 +815,7 @@ public class LauncherMain {
                             passwordField.setEnabled(true);
                             confirmField.setEnabled(true);
                             mode[0] = 0;
+                            resendWanted[0] = true;
                             applyMode.run();
                             message.setForeground(GREEN_FG);
                             message.setText("<html>Account created. Check your email and click the<br>confirmation link, then sign in here.</html>");
@@ -788,6 +831,9 @@ public class LauncherMain {
                         refresh();
                     });
                 } catch (SupabaseAuth.AuthException ex) {
+                    if (ex.getMessage() != null && ex.getMessage().contains("confirm your email")) {
+                        resendWanted[0] = true;
+                    }
                     SwingUtilities.invokeLater(() -> {
                         message.setForeground(new Color(0xf5b84a));
                         message.setText("<html>" + escapeHtml(ex.getMessage()) + "</html>");
@@ -796,6 +842,9 @@ public class LauncherMain {
                         emailField.setEnabled(true);
                         passwordField.setEnabled(true);
                         confirmField.setEnabled(true);
+                        applyMode.run();
+                        message.setForeground(new Color(0xf5b84a));
+                        message.setText("<html>" + escapeHtml(ex.getMessage()) + "</html>");
                     });
                 } catch (Exception ex) {
                     SwingUtilities.invokeLater(() -> {
@@ -834,6 +883,8 @@ public class LauncherMain {
         content.add(passwordField);
         content.add(Box.createVerticalStrut(4));
         content.add(forgot);
+        content.add(Box.createVerticalStrut(2));
+        content.add(resend);
         content.add(Box.createVerticalStrut(10));
         content.add(confirmLabel);
         content.add(Box.createVerticalStrut(5));

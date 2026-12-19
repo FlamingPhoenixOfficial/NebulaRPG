@@ -107,6 +107,17 @@ public final class SupabaseAuth {
         checkError(res, false);
     }
 
+    /**
+     * Sends a new sign up confirmation email through Supabase Auth.
+     * Answers the same way for unknown emails (if the server allows it), so callers
+     * should show a neutral message and not reveal if an account exists.
+     */
+    public void resendConfirmation(String email) throws AuthException {
+        String body = "{\"type\":\"signup\",\"email\":" + quote(email) + "}";
+        HttpResponse<String> res = send(authRequest("/auth/v1/resend", PUBLISHABLE_KEY, body));
+        checkError(res, false);
+    }
+
     /** Best-effort revoke. Local sign out always happens even if the network call fails. */
     public void signOut(Session session) {
         if (session == null) return;
@@ -176,6 +187,9 @@ public final class SupabaseAuth {
         }
         if (lower.contains("for security purposes") || lower.contains("only request this after")) {
             throw new AuthException("Please wait a moment before trying again.");
+        }
+        if (lower.contains("already confirmed") || lower.contains("already verified")) {
+            throw new AuthException("This email is already confirmed. You can sign in.");
         }
         if (lower.contains("email rate limit") || lower.contains("over_email_send_rate_limit")) {
             throw new AuthException("Too many emails sent. Wait a bit and try again.");
