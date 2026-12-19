@@ -1126,8 +1126,12 @@ public class LauncherMain {
     private record Release(String tag, String downloadUrl) {
     }
 
+    /**
+     * Finds the newest published release, pre-releases (alpha builds) included.
+     * GitHub lists releases newest first, so the first one with the game jar is the one to use.
+     */
     private Release fetchLatestRelease() throws IOException, InterruptedException {
-        URI uri = URI.create("https://api.github.com/repos/" + repo() + "/releases/latest");
+        URI uri = URI.create("https://api.github.com/repos/" + repo() + "/releases?per_page=20");
         HttpRequest req = HttpRequest.newBuilder(uri)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
@@ -1140,24 +1144,28 @@ public class LauncherMain {
         }
         String body = res.body();
         Matcher tagMatcher = Pattern.compile("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
-        if (!tagMatcher.find()) throw new IOException("No tag in response");
-        String tag = tagMatcher.group(1);
-
-        Matcher assetsMatcher = Pattern.compile("\"assets\"\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL).matcher(body);
-        if (!assetsMatcher.find()) throw new IOException("No assets in release " + tag);
-        String assets = assetsMatcher.group(1);
-
-        String version = stripV(tag);
-        String expected = "NebulaRPG-" + version + ".jar";
-        Matcher assetMatcher = Pattern.compile("\"id\"\\s*:\\s*(\\d+)[^{}]*?\"name\"\\s*:\\s*\"([^\"]+)\"")
-                .matcher(assets);
-        while (assetMatcher.find()) {
-            if (expected.equals(assetMatcher.group(2))) {
-                String url = "https://api.github.com/repos/" + repo() + "/releases/assets/" + assetMatcher.group(1);
-                return new Release(tag, url);
+        IOException problem = null;
+        while (tagMatcher.find()) {
+            String tag = tagMatcher.group(1);
+            Matcher assetsMatcher = Pattern.compile("\"assets\"\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL)
+                    .matcher(body);
+            assetsMatcher.region(tagMatcher.end(), body.length());
+            String expected = "NebulaRPG-" + stripV(tag) + ".jar";
+            if (!assetsMatcher.find()) {
+                problem = new IOException("No assets in release " + tag);
+                continue;
             }
+            Matcher assetMatcher = Pattern.compile("\"id\"\\s*:\\s*(\\d+)[^{}]*?\"name\"\\s*:\\s*\"([^\"]+)\"")
+                    .matcher(assetsMatcher.group(1));
+            while (assetMatcher.find()) {
+                if (expected.equals(assetMatcher.group(2))) {
+                    String url = "https://api.github.com/repos/" + repo() + "/releases/assets/" + assetMatcher.group(1);
+                    return new Release(tag, url);
+                }
+            }
+            problem = new IOException("Release " + tag + " has no " + expected);
         }
-        throw new IOException("Release " + tag + " has no " + expected);
+        throw problem != null ? problem : new IOException("No releases found");
     }
 
     private static String describe(String body) {

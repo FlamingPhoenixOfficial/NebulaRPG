@@ -32,8 +32,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          # Alpha tags end in A (for example v0.0.2A) and publish as pre-releases.
+          EXTRA=()
+          case "$VERSION" in
+            *A|*a) EXTRA+=(--prerelease) ;;
+          esac
           gh release create "$GITHUB_REF_NAME" \
             "build/libs/NebulaRPG-$VERSION.jar" \
             "build/launch4j/NebulaRPGLauncher-$VERSION.exe" \
             --title "NebulaRPG $GITHUB_REF_NAME" \
+            "${EXTRA[@]}" \
             --generate-notes
