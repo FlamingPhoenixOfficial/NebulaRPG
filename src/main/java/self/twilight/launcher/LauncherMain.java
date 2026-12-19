@@ -831,6 +831,10 @@ public class LauncherMain {
                     });
                     String code = DiscordOAuth.waitForCode(flow);
                     flow.close();
+                    // The dialog may have been closed just as Discord sent the code back.
+                    if (!dialog.isDisplayable()) {
+                        throw new DiscordOAuth.CancelledException();
+                    }
                     SupabaseAuth.Session signedIn = auth.signInWithPkce(code, verifier);
                     auth.storeRefreshToken(signedIn.refreshToken);
                     SwingUtilities.invokeLater(() -> {

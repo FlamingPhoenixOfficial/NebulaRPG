@@ -21,6 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Discord sign in through Supabase Auth with PKCE.
@@ -74,6 +75,7 @@ final class DiscordOAuth {
     static final class Pending {
         private final HttpServer server;
         private final CompletableFuture<String> code = new CompletableFuture<>();
+        private final AtomicBoolean stopped = new AtomicBoolean(false);
 
         private Pending(HttpServer server) {
             this.server = server;
@@ -90,6 +92,7 @@ final class DiscordOAuth {
         }
 
         private void stopServer(int delaySeconds) {
+            if (!stopped.compareAndSet(false, true)) return;
             try {
                 server.stop(delaySeconds);
             } catch (Exception ignored) {
