@@ -2,8 +2,11 @@ package self.twilight.game;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFWErrorCallback;
 import org.lwjgl.opengl.GL;
+
+import java.nio.ByteBuffer;
 
 import static org.lwjgl.glfw.Callbacks.glfwFreeCallbacks;
 import static org.lwjgl.glfw.GLFW.*;
@@ -18,6 +21,8 @@ public class Main {
     private int width = 1280;
     private int height = 720;
 
+    private final boolean selfTest;
+
     private final World world = new World();
     private final Player player = new Player();
     private final ChunkMesh[][] meshes = new ChunkMesh[World.CHUNKS_X][World.CHUNKS_Z];
@@ -31,8 +36,13 @@ public class Main {
     private volatile boolean breakRequested = false;
     private volatile boolean placeRequested = false;
 
+    private Main(boolean selfTest) {
+        this.selfTest = selfTest;
+    }
+
     public static void main(String[] args) {
-        new Main().run();
+        boolean selfTest = args.length > 0 && args[0].equals("--selftest");
+        new Main(selfTest).run();
     }
 
     private void run() {
@@ -83,8 +93,8 @@ public class Main {
         });
 
         glfwMakeContextCurrent(window);
-        glfwSwapInterval(1);
-        glfwShowWindow(window);
+        glfwSwapInterval(selfTest ? 0 : 1);
+        if (!selfTest) glfwShowWindow(window);
         GL.createCapabilities();
 
         atlas = new TextureAtlas();
@@ -99,12 +109,20 @@ public class Main {
         }
 
         player.respawn(world);
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        if (!selfTest) glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         glClearColor(0.55f, 0.75f, 0.95f, 1.0f);
+
+        if (selfTest) {
+            runSelfTest();
+            glfwFreeCallbacks(window);
+            glfwDestroyWindow(window);
+            glfwTerminate();
+            return;
+        }
 
         double lastTime = glfwGetTime();
         while (!glfwWindowShouldClose(window)) {
@@ -123,6 +141,36 @@ public class Main {
         glfwFreeCallbacks(window);
         glfwDestroyWindow(window);
         glfwTerminate();
+    }
+
+    private void runSelfTest() {
+        render();
+        glFinish();
+        ByteBuffer buf = BufferUtils.createByteBuffer(width * height * 4);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+        int worldPixels = 0;
+        int blackPixels = 0;
+        long sumR = 0, sumG = 0, sumB = 0;
+        for (int i = 0; i < width * height; i++) {
+            int r = buf.get(i * 4) & 0xFF;
+            int g = buf.get(i * 4 + 1) & 0xFF;
+            int b = buf.get(i * 4 + 2) & 0xFF;
+            boolean isSky = Math.abs(r - 140) < 12 && Math.abs(g - 191) < 12 && Math.abs(b - 242) < 12;
+            if (!isSky) {
+                worldPixels++;
+                sumR += r;
+                sumG += g;
+                sumB += b;
+                if (r < 8 && g < 8 && b < 8) blackPixels++;
+            }
+        }
+        System.out.println("SELFTEST glError=" + glGetError()
+                + " size=" + width + "x" + height
+                + " worldPixels=" + worldPixels
+                + " blackPixels=" + blackPixels
+                + " avgColor=" + (worldPixels == 0 ? 0 : sumR / worldPixels) + ","
+                + (worldPixels == 0 ? 0 : sumG / worldPixels) + ","
+                + (worldPixels == 0 ? 0 : sumB / worldPixels));
     }
 
     private void handleInput(double dt) {

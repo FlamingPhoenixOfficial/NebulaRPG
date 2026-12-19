@@ -52,7 +52,7 @@ tasks.jar {
     }
 }
 
-fun registerFatJar(name: String, baseName: String, mainClass: String) {
+fun registerFatJar(name: String, baseName: String, mainClass: String, includeDependencies: Boolean) {
     tasks.register<Jar>(name) {
         dependsOn(tasks.classes)
         archiveBaseName = baseName
@@ -63,12 +63,17 @@ fun registerFatJar(name: String, baseName: String, mainClass: String) {
             attributes["Main-Class"] = mainClass
         }
         from(sourceSets.main.get().output)
-        from({
-            configurations.runtimeClasspath.get().filter { it.name.endsWith(".jar") }.map { zipTree(it) }
-        })
+        if (!includeDependencies) {
+            include("self/twilight/launcher/**")
+        }
+        if (includeDependencies) {
+            from({
+                configurations.runtimeClasspath.get().filter { it.name.endsWith(".jar") }.map { zipTree(it) }
+            })
+        }
         exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "module-info.class")
     }
 }
 
-registerFatJar("gameJar", "NotMineCraft", "self.twilight.game.Main")
-registerFatJar("launcherJar", "NotMineCraftLauncher", "self.twilight.launcher.LauncherMain")
+registerFatJar("gameJar", "NotMineCraft", "self.twilight.game.Main", true)
+registerFatJar("launcherJar", "NotMineCraftLauncher", "self.twilight.launcher.LauncherMain", false)

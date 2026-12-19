@@ -1,6 +1,9 @@
 package self.twilight.game;
 
+import org.lwjgl.BufferUtils;
+
 import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
 import java.util.Random;
 
 import static org.lwjgl.opengl.GL11.*;
@@ -25,12 +28,17 @@ public class TextureAtlas {
         logTopTile(img, 5, rnd);                      // log top
         leavesTile(img, 6, rnd);                      // leaves
 
-        int[] pixels = new int[SIZE * SIZE];
+        ByteBuffer pixels = BufferUtils.createByteBuffer(SIZE * SIZE * 4);
         for (int y = 0; y < SIZE; y++) {
             for (int x = 0; x < SIZE; x++) {
-                pixels[y * SIZE + x] = img.getRGB(x, y);
+                int argb = img.getRGB(x, y);
+                pixels.put((byte) ((argb >> 16) & 0xFF));
+                pixels.put((byte) ((argb >> 8) & 0xFF));
+                pixels.put((byte) (argb & 0xFF));
+                pixels.put((byte) ((argb >>> 24) & 0xFF));
             }
         }
+        pixels.flip();
 
         textureId = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, textureId);
@@ -38,7 +46,7 @@ public class TextureAtlas {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SIZE, SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glTexImage2D(GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_RGBA8, SIZE, SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
 
     public int id() {
